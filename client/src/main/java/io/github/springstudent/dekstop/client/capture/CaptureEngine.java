@@ -30,7 +30,25 @@ public class CaptureEngine implements ReConfigurable<CaptureEngineConfiguration>
 
     private final Listeners<CaptureEngineListener> listeners = new Listeners<>();
 
+    /**
+     * 采集线程与运行状态。start/stop 必须在 lifecycleLock 下串行,
+     * 防止重复 start 产生多个采集线程同时向同一个压缩器发帧(模式/帧序号来回跳变)。
+     */
+    private final Object lifecycleLock = new Object();
+
     private Thread thread;
+
+    private volatile boolean running;
+
+    /**
+     * 运行代次:每次 stop/start 都会递增,采集线程只认自己启动时的代次,
+     * 即使旧线程因抓屏阻塞还没退出,也不会在新会话启动后继续采集。
+     */
+    private volatile long runGeneration;
+
+    private boolean isActive(long generation) {
+        return running && runGeneration == generation;
+    }
 
     /**
      * 仅由采集线程使用,避免每个瓦片 new 一个 Adler32(每帧 2040 次分配)。
@@ -101,29 +119,57 @@ public class CaptureEngine implements ReConfigurable<CaptureEngineConfiguration>
     }
 
     public void start() {
-        Log.debug("CaptureEngine start");
-        this.thread = new Thread(new RunnableEx() {
-            @Override
-            protected void doRun() {
-                try {
-                    CaptureEngine.this.mainLoop();
-                } catch (InterruptedException e) {
-                    thread.interrupt();
-                }
+        synchronized (lifecycleLock) {
+            if (running && thread != null && thread.isAlive()) {
+                Log.warn("CaptureEngine already started, ignore duplicate start");
+                return;
             }
-        }, "CaptureEngine");
-        thread.start();
+            Log.debug("CaptureEngine start");
+            running = true;
+            final long generation = ++runGeneration;
+            this.thread = new Thread(new RunnableEx() {
+                @Override
+                protected void doRun() {
+                    try {
+                        CaptureEngine.this.mainLoop(generation);
+                    } catch (InterruptedException e) {
+                        // 停止时由 stop() 中断;恢复中断标志后正常退出,不能去中断别的线程
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            }, "CaptureEngine");
+            thread.start();
+        }
     }
 
     public void stop() {
-        Log.debug("CaptureEngine stop");
-        if (thread == null) {
-            return;
+        synchronized (lifecycleLock) {
+            running = false;
+            runGeneration++;
+            if (thread == null) {
+                return;
+            }
+            Log.debug("CaptureEngine stop");
+            Thread toStop = thread;
+            toStop.interrupt();
+            // 等待旧采集线程真正退出,避免切换屏幕/重连后旧线程继续采集并和新建线程一起发帧
+            if (toStop != Thread.currentThread()) {
+                try {
+                    toStop.join(5000);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            if (toStop.isAlive()) {
+                Log.warn("CaptureEngine thread did not stop in time");
+            }
+            if (thread == toStop) {
+                thread = null;
+            }
         }
-        thread.interrupt();
     }
 
-    private void mainLoop() throws InterruptedException {
+    private void mainLoop(long generation) throws InterruptedException {
         Gray8Bits quantization = null;
         boolean captureColors = false;
         int tick = -1;
@@ -131,7 +177,7 @@ public class CaptureEngine implements ReConfigurable<CaptureEngineConfiguration>
         int skipped = 0;
         AtomicBoolean reset = new AtomicBoolean(false);
 
-        while (true) {
+        while (isActive(generation)) {
             synchronized (reconfigurationLOCK) {
                 if (reconfigured) {
                     // assuming everything has changed (!)
@@ -180,11 +226,14 @@ public class CaptureEngine implements ReConfigurable<CaptureEngineConfiguration>
                 Log.info("CaptureFactory has finished!");
                 break;
             }
+            if (!isActive(generation)) {
+                break;
+            }
             fireOnRawCaptured(captureId, pixels); // debugging purpose (!)
             final CaptureTile[] dirty = computeDirtyTiles(pixels, captureColors);
 
-            if (dirty != null) {
-                final Capture capture = new Capture(captureId, reset.get(), skipped, 0, captureDimension, TILE_DIMENSION, dirty);
+            if (dirty != null && isActive(generation)) {
+                final Capture capture = new Capture(captureId, reset.get(), skipped, 0, captureDimension, TILE_DIMENSION, dirty, captureColors);
                 fireOnCaptured(capture); // might update the capture (i.e., merging with previous not sent yet)
                 updatePreviousCapture(capture);
                 reset.set(false);

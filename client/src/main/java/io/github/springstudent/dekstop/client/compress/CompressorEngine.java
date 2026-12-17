@@ -73,6 +73,10 @@ public class CompressorEngine implements ReConfigurable<CompressorEngineConfigur
         // - we could not send the last compressed capture over the network as
         // the
         // network queue is full => too many capture (!)
+        if (executor != null && !executor.isShutdown()) {
+            Log.warn("CompressorEngine already started, ignore duplicate start");
+            return;
+        }
         Log.debug("CompressorEngine start");
 
         executor = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(queueSize));
@@ -125,6 +129,15 @@ public class CompressorEngine implements ReConfigurable<CompressorEngineConfigur
             return;
         }
         executor.shutdown();
+        try {
+            if (!executor.awaitTermination(2, TimeUnit.SECONDS)) {
+                executor.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            executor.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
+        executor = null;
     }
 
     private class MyExecutable extends Executable {

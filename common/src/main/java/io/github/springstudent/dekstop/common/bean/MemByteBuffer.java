@@ -33,6 +33,16 @@ public class MemByteBuffer extends OutputStream {
 		return count;
 	}
 
+	/**
+	 * 返回内部数组本身,不拷贝。
+	 * <p>
+	 * 注意:返回数组的 length 可能大于 {@link #size()},只有前 size() 个字节是有效数据,
+	 * 调用方必须结合 size() 使用。
+	 */
+	public byte[] rawBuffer() {
+		return buffer;
+	}
+
 	public byte[] getInternal() {
 		return Arrays.copyOf(buffer, count);
 	}

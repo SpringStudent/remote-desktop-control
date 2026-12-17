@@ -25,6 +25,7 @@ import java.io.File;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static java.awt.event.KeyEvent.*;
 
@@ -49,6 +50,11 @@ public class RemoteControlled extends RemoteControll implements CompressorEngine
     private final Set<Integer> pressedKeys = new HashSet<>();
 
     private Robot robot;
+
+    /**
+     * 当前是否处于被控会话中,保证重复收到 START_ 时不会重复启动采集/压缩/P2P 监听。
+     */
+    private final AtomicBoolean sessionRunning = new AtomicBoolean(false);
 
     private P2PManager p2pManager;
     private String p2pBindAddress;
@@ -80,7 +86,8 @@ public class RemoteControlled extends RemoteControll implements CompressorEngine
     }
 
     @Override
-    public void stop() {
+    public synchronized void stop() {
+        sessionRunning.set(false);
         captureEngine.stop();
         compressorEngine.stop();
         p2pManager.shutdown();
@@ -89,7 +96,11 @@ public class RemoteControlled extends RemoteControll implements CompressorEngine
     }
 
     @Override
-    public void start() {
+    public synchronized void start() {
+        if (!sessionRunning.compareAndSet(false, true)) {
+            Log.warn("RemoteControlled session already started, ignore duplicate start");
+            return;
+        }
         captureEngine.configure(new CaptureEngineConfiguration());
         compressorEngine.configure(new CompressorEngineConfiguration());
         captureEngine.start();

@@ -15,7 +15,11 @@ import static java.util.Arrays.stream;
 public class Capture {
 	private final int id;
 
-	private final boolean reset;
+	/**
+	 * 复位帧标记:编码端会清空瓦片缓存、解码端重建整屏会话并重新确认彩色/灰阶模式。
+	 * 合并(队列满时较旧帧并入较新帧)时不能被丢弃,否则切换彩色/灰阶后缓存和模式都不会刷新。
+	 */
+	private volatile boolean reset;
 
 	/**
 	 * @see #mergeDirtyTiles(Capture[])
@@ -31,16 +35,28 @@ public class Capture {
 
 	private final Dimension tileDimension;
 
+	/**
+	 * 本帧是彩色(4 字节/像素)还是灰阶(1 字节/像素)。由被控端随帧头一起下发,
+	 * 控制端不再根据瓦片字节数猜测 —— 单级瓦片(整块同色)在编解码两端都不携带像素大小,
+	 * 按"瓦片长度 == 宽*高"猜测会把灰阶帧里的全单级瓦片帧误判成彩色帧。
+	 */
+	private final boolean color;
+
 	private final CaptureTile[] dirty;
 
-	public Capture(int captureId, boolean reset, int skipped, int merged, Dimension captureDimension, Dimension tileDimension, CaptureTile[] dirty) {
+	public Capture(int captureId, boolean reset, int skipped, int merged, Dimension captureDimension, Dimension tileDimension, CaptureTile[] dirty, boolean color) {
 		this.id = captureId;
 		this.reset = reset;
 		this.skipped = new AtomicInteger(skipped);
 		this.merged = new AtomicInteger(merged);
 		this.captureDimension = new Dimension(captureDimension);
 		this.tileDimension = new Dimension(tileDimension);
+		this.color = color;
 		this.dirty = dirty.clone();
+	}
+
+	public boolean isColor() {
+		return color;
 	}
 
 	public int getId() {
@@ -117,7 +133,16 @@ public class Capture {
 		int xskipped = 0;
 		int xmerged = 0;
 		for (Capture older : olders) {
-			doMergeDirtyTiles(older);
+			// 复位帧被队列合并时不能丢掉 reset:
+			// 否则编码端不会清空瓦片缓存、解码端也不会重置缓存和会话模式,
+			// 切换彩色/灰阶后旧模式的瓦片会混进新会话(渲染时 arraycopy 越界/花屏)。
+			if (older.isReset()) {
+				this.reset = true;
+			}
+			// 不同像素模式(1/4 字节每像素)的瓦片不能混用,只合并同模式的脏瓦片
+			if (older.isColor() == this.color) {
+				doMergeDirtyTiles(older);
+			}
 			xskipped += older.getSkipped();
 			xmerged += older.getMerged();
 		}
@@ -155,9 +180,12 @@ public class Capture {
 	 * Tile-rectangle buffer to screen-rectangle buffer.
 	 */
 	public AbstractMap.SimpleEntry<BufferedImage, byte[]> createBufferedImage(byte[] prevBuffer, int prevWidth, int prevHeight) {
-		final boolean isGray = stream(dirty)
-				.anyMatch(tile -> tile != null && tile.getCapture().size() == tile.getWidth() * tile.getHeight());
-		return isGray ? createBufferedMonochromeImage(prevBuffer, prevWidth, prevHeight) : createBufferedColorImage(prevBuffer, prevWidth, prevHeight);
+		// 模式由帧头显式携带,不能根据瓦片大小推断:灰阶帧如果只脏了几个"单级瓦片"(整块同色),
+		// 这些瓦片会被物化成 4 字节/像素,按大小猜测就会把灰阶帧误判为彩色帧,
+		// 导致缓冲区在 2MB/8MB 之间来回切换、整屏清空重画,表现为灰阶/彩色画面剧烈闪烁。
+		return color
+				? createBufferedColorImage(prevBuffer, prevWidth, prevHeight)
+				: createBufferedMonochromeImage(prevBuffer, prevWidth, prevHeight);
 	}
 
 	/**
@@ -172,12 +200,32 @@ public class Capture {
 				.filter(Objects::nonNull)
 				.forEach(tile -> {
 					final MemByteBuffer src = tile.getCapture();
+					// 每个瓦片只取一次底层数组;原来放在行循环里,每行都会 Arrays.copyOf 整个瓦片
+					final byte[] srcBytes = src.rawBuffer();
 					final int tileWidth = tile.getWidth();
-					final int srcSize = tileWidth * tile.getHeight();
+					final int tileHeight = tile.getHeight();
+					final int srcSize = tileWidth * tileHeight;
 					int destPos = tile.getY() * capWidth + tile.getX();
-					for (int srcPos = 0; srcPos + tileWidth <= srcSize; srcPos += tileWidth) {
-						System.arraycopy(src.getInternal(), srcPos, buffer, destPos, tileWidth);
-						destPos += capWidth;
+					if (src.size() == srcSize) {
+						for (int srcPos = 0; srcPos + tileWidth <= srcSize; srcPos += tileWidth) {
+							System.arraycopy(srcBytes, srcPos, buffer, destPos, tileWidth);
+							destPos += capWidth;
+						}
+					} else if (src.size() >= srcSize * 4) {
+						// 防御:彩色瓦片(4 字节/像素,A R G B)落进灰阶渲染,
+						// 按亮度取 1 字节/像素,避免混入不同模式瓦片时 arraycopy 越界
+						for (int y = 0; y < tileHeight; y++) {
+							int sp = y * tileWidth * 4;
+							int dp = destPos;
+							for (int x = 0; x < tileWidth; x++) {
+								final int r = srcBytes[sp + 1] & 0xFF;
+								final int g = srcBytes[sp + 2] & 0xFF;
+								final int b = srcBytes[sp + 3] & 0xFF;
+								buffer[dp++] = (byte) ((r * 299 + g * 587 + b * 114) / 1000);
+								sp += 4;
+							}
+							destPos += capWidth;
+						}
 					}
 				});
 
@@ -200,12 +248,34 @@ public class Capture {
 				.filter(Objects::nonNull)
 				.forEach(tile -> {
 					final MemByteBuffer src = tile.getCapture();
-					final int tileWidthByteSize = tile.getWidth() * 4;
-					final int srcSize = tileWidthByteSize * tile.getHeight();
+					// 每个瓦片只取一次底层数组;原来放在行循环里,每行都会 Arrays.copyOf 整个瓦片
+					final byte[] srcBytes = src.rawBuffer();
+					final int tileWidth = tile.getWidth();
+					final int tileHeight = tile.getHeight();
+					final int tileWidthByteSize = tileWidth * 4;
+					final int srcSize = tileWidthByteSize * tileHeight;
 					int destPos = tile.getY() * capWidthByteSize + tile.getX() * 4;
-					for (int srcPos = 0; srcPos + tileWidthByteSize <= srcSize; srcPos += tileWidthByteSize) {
-						System.arraycopy(src.getInternal(), srcPos, buffer, destPos, tileWidthByteSize);
-						destPos += capWidthByteSize;
+					if (src.size() >= srcSize) {
+						for (int srcPos = 0; srcPos + tileWidthByteSize <= srcSize; srcPos += tileWidthByteSize) {
+							System.arraycopy(srcBytes, srcPos, buffer, destPos, tileWidthByteSize);
+							destPos += capWidthByteSize;
+						}
+					} else if (src.size() == tileWidth * tileHeight) {
+						// 防御:灰阶瓦片(1 字节/像素)落进彩色渲染,按 4 字节/像素铺开,
+						// 避免混入不同模式瓦片时 arraycopy 越界并把整条解压线程打死
+						for (int y = 0; y < tileHeight; y++) {
+							int sp = y * tileWidth;
+							int dp = destPos;
+							for (int x = 0; x < tileWidth; x++) {
+								final byte g = srcBytes[sp++];
+								buffer[dp] = g;
+								buffer[dp + 1] = g;
+								buffer[dp + 2] = g;
+								buffer[dp + 3] = g;
+								dp += 4;
+							}
+							destPos += capWidthByteSize;
+						}
 					}
 				});
 
