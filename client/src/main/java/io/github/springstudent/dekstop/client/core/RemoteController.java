@@ -23,6 +23,9 @@ import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import static io.github.springstudent.dekstop.client.utils.ImageUtilities.getOrCreateIcon;
@@ -77,6 +80,25 @@ public class RemoteController extends RemoteControll implements DeCompressorEngi
 
     private P2PManager p2pManager;
 
+    /**
+     * 鼠标移动合并:高回报率鼠标每次移动都发一条命令会产生大量小包,
+     * 这里按固定间隔只发送最新坐标(按下/释放/滚轮前会先冲刷 pending 坐标以保证顺序)。
+     */
+    private static final long MOUSE_MOVE_FLUSH_INTERVAL_MS = 8;
+
+    private final ScheduledExecutorService mouseMoveScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "MouseMoveFlush");
+        t.setDaemon(true);
+        return t;
+    });
+
+    private final Object mouseMoveLock = new Object();
+
+    private int pendingMouseX;
+    private int pendingMouseY;
+    private boolean mouseMovePending;
+    private boolean mouseMoveScheduled;
+
     public RemoteController() {
         p2pManager = new P2PManager();
         captureEngineConfiguration = new CaptureEngineConfiguration();
@@ -100,6 +122,9 @@ public class RemoteController extends RemoteControll implements DeCompressorEngi
 
     @Override
     public void stop() {
+        synchronized (mouseMoveLock) {
+            mouseMovePending = false;
+        }
         p2pManager.shutdown();
         setP2PChannel(null);
         super.stop();
@@ -148,6 +173,11 @@ public class RemoteController extends RemoteControll implements DeCompressorEngi
                 RemoteClient.getRemoteClient().onRemoteConnected(deviceCode, sessionPassword);
                 RemoteClient.getRemoteClient().getRemoteScreen().launch(cmdResCapture.getScreenNum());
                 start();
+                // 会话建立后把控制端当前配置同步给被控端:
+                // 否则被控端会沿用本机 Preferences 里上次残留的配置(例如灰阶),
+                // 表现为控制端默认彩色但首屏仍是灰白,只有手动切换一次才生效。
+                sendCaptureConfiguration(captureEngineConfiguration);
+                sendCompressorConfiguration(compressorEngineConfiguration);
             } else if (cmdResCapture.getCode() == CmdResCapture.STOP) {
                 RemoteClient.getRemoteClient().getRemoteScreen().close();
                 stop();
@@ -306,7 +336,8 @@ public class RemoteController extends RemoteControll implements DeCompressorEngi
     }
 
     private void sendCaptureConfiguration(final CaptureEngineConfiguration captureEngineConfiguration) {
-        new Thread(() -> this.fireCmd(new CmdCaptureConf(captureEngineConfiguration))).start();
+        // Netty writeAndFlush 本身线程安全且非阻塞,无需每次配置变更都新建线程
+        this.fireCmd(new CmdCaptureConf(captureEngineConfiguration));
     }
 
     public Action createCompressionConfigurationAction() {
@@ -450,7 +481,7 @@ public class RemoteController extends RemoteControll implements DeCompressorEngi
     }
 
     private void sendCompressorConfiguration(final CompressorEngineConfiguration compressorEngineConfiguration) {
-        new Thread(() -> this.fireCmd(new CmdCompressorConf(compressorEngineConfiguration))).start();
+        this.fireCmd(new CmdCompressorConf(compressorEngineConfiguration));
     }
 
     public Action createResetAction() {
@@ -467,13 +498,54 @@ public class RemoteController extends RemoteControll implements DeCompressorEngi
 
     @Override
     public void onMouseMove(final int xs, final int ys) {
-        fireCmd(new CmdMouseControl(xs, ys));
+        synchronized (mouseMoveLock) {
+            pendingMouseX = xs;
+            pendingMouseY = ys;
+            mouseMovePending = true;
+            if (!mouseMoveScheduled) {
+                mouseMoveScheduled = true;
+                mouseMoveScheduler.schedule(this::flushPendingMouseMove, MOUSE_MOVE_FLUSH_INTERVAL_MS, TimeUnit.MILLISECONDS);
+            }
+        }
+    }
+
+    private void flushPendingMouseMove() {
+        final int x;
+        final int y;
+        synchronized (mouseMoveLock) {
+            mouseMoveScheduled = false;
+            if (!mouseMovePending) {
+                return;
+            }
+            mouseMovePending = false;
+            x = pendingMouseX;
+            y = pendingMouseY;
+        }
+        fireCmd(new CmdMouseControl(x, y));
+    }
+
+    /**
+     * 鼠标按键/滚轮前立即发送尚未发出的移动坐标,保证事件顺序。
+     */
+    private void flushPendingMouseMoveNow() {
+        final int x;
+        final int y;
+        synchronized (mouseMoveLock) {
+            if (!mouseMovePending) {
+                return;
+            }
+            mouseMovePending = false;
+            x = pendingMouseX;
+            y = pendingMouseY;
+        }
+        fireCmd(new CmdMouseControl(x, y));
     }
 
     @Override
     public void onMousePressed(final int xs, final int ys, final int button) {
         int xbutton = getActingMouseButton(button);
         if (xbutton != CmdMouseControl.UNDEFINED) {
+            flushPendingMouseMoveNow();
             fireCmd(new CmdMouseControl(xs, ys, CmdMouseControl.ButtonState.PRESSED, xbutton));
         }
     }
@@ -482,6 +554,7 @@ public class RemoteController extends RemoteControll implements DeCompressorEngi
     public void onMouseReleased(final int x, final int y, final int button) {
         int xbutton = getActingMouseButton(button);
         if (xbutton != CmdMouseControl.UNDEFINED) {
+            flushPendingMouseMoveNow();
             fireCmd(new CmdMouseControl(x, y, CmdMouseControl.ButtonState.RELEASED, xbutton));
         }
     }
@@ -501,6 +574,7 @@ public class RemoteController extends RemoteControll implements DeCompressorEngi
 
     @Override
     public void onMouseWheeled(final int x, final int y, final int rotations) {
+        flushPendingMouseMoveNow();
         fireCmd(new CmdMouseControl(x, y, rotations));
     }
 

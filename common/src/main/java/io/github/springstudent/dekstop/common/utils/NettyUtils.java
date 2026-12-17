@@ -11,22 +11,18 @@ import java.util.Map;
  * @date 2024/12/11 16:37
  **/
 public class NettyUtils {
-    private static final AttributeKey<String> ATTR_KEY_READER_TIME = AttributeKey.valueOf("readerTime");
+    private static final AttributeKey<Long> ATTR_KEY_READER_TIME = AttributeKey.valueOf("readerTime");
     private static final AttributeKey<String> ATTR_KEY_DEVICE_CODE = AttributeKey.valueOf("deviceCode");
     private static final AttributeKey<String> ATTR_KEY_CONTROLL_FLAG = AttributeKey.valueOf("controllFlag");
     private static final AttributeKey<String> ATTR_KEY_CONTROLL_DEVICECODE = AttributeKey.valueOf("contollDeviceCode");
     private static final AttributeKey<Map<String, Object>> ATTR_KEY_CLI_INFO = AttributeKey.valueOf("cliInfo");
 
-    public static void updateReaderTime(Channel channel, Long time) {
-        channel.attr(ATTR_KEY_READER_TIME).set(time.toString());
+    public static void updateReaderTime(Channel channel, long time) {
+        channel.attr(ATTR_KEY_READER_TIME).set(time);
     }
 
     public static Long getReaderTime(Channel channel) {
-        String value = channel.attr(ATTR_KEY_READER_TIME).get();
-        if (value != null) {
-            return Long.valueOf(value);
-        }
-        return null;
+        return channel.attr(ATTR_KEY_READER_TIME).get();
     }
 
     public static void updateDeviceCode(Channel channel, String deviceCode) {

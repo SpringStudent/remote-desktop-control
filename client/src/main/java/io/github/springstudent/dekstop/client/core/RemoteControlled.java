@@ -25,6 +25,8 @@ import java.io.File;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static java.awt.event.KeyEvent.*;
@@ -48,6 +50,16 @@ public class RemoteControlled extends RemoteControll implements CompressorEngine
     private static final char UNIX_SEPARATOR_CHAR = '/';
 
     private final Set<Integer> pressedKeys = new HashSet<>();
+
+    /**
+     * 键鼠事件统一在单独的串行线程执行:避免 AWT Robot 调用阻塞 Netty 事件循环,
+     * 同时保证按下/移动/释放的严格顺序(原锁屏分支每次 runAsync 到公共池会乱序)。
+     */
+    private final ExecutorService inputExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "RobotInput");
+        t.setDaemon(true);
+        return t;
+    });
 
     private Robot robot;
 
@@ -195,13 +207,6 @@ public class RemoteControlled extends RemoteControll implements CompressorEngine
         fireCmd(new CmdCapture(captureId, compressionMethod, compressionConfiguration, compressed));
     }
 
-    /**
-     * 画面数据的发送通道当前是否可写。写缓冲积压(发不出去)说明下游消费不过来:
-     * 公网中转时可能是链路带宽不够,也可能是控制端解压/渲染跟不上。
-     * <p>
-     * 通道选择逻辑与 {@link RemoteControll#selectChannel}(Capture 走 P2P 优先)保持一致。
-     * 尚未建连时返回 true,避免连接建立前一直不采集。
-     */
     private boolean isScreenChannelWritable() {
         Channel p2pChannel = getP2PChannel();
         Channel target = p2pChannel != null && p2pChannel.isActive() ? p2pChannel : getChannel();
@@ -210,6 +215,10 @@ public class RemoteControlled extends RemoteControll implements CompressorEngine
 
     @Override
     public void handleMessage(CmdMouseControl message) {
+        inputExecutor.execute(() -> doHandleMouseControl(message));
+    }
+
+    private void doHandleMouseControl(CmdMouseControl message) {
         if (WinDesktop.isWindowsAndLockScreen()) {
             int info = 0;
             if (message.isPressed()) {
@@ -221,8 +230,7 @@ public class RemoteControlled extends RemoteControll implements CompressorEngine
                 if (message.isButton2()) info |= 0x20;  // 中键释放
                 if (message.isButton3()) info |= 0x8;   // 右键释放
             }
-            final int fInfo = info;
-            CompletableFuture.runAsync(() -> RemoteClient.getRemoteClient().sendMouseControl(new RobotMouseControl(message.getX(), message.getY(), fInfo, message.getRotations())));
+            RemoteClient.getRemoteClient().sendMouseControl(new RobotMouseControl(message.getX(), message.getY(), info, message.getRotations()));
         } else {
             if (message.isPressed()) {
                 if (message.isButton1()) {
@@ -257,19 +265,21 @@ public class RemoteControlled extends RemoteControll implements CompressorEngine
 
     @Override
     public void handleMessage(CmdKeyControl message) {
-        if (message.isPressed()) {
-            try {
-                pressKey(message);
-            } catch (IllegalArgumentException ex) {
-                Log.error("Error while handling " + message);
+        inputExecutor.execute(() -> {
+            if (message.isPressed()) {
+                try {
+                    pressKey(message);
+                } catch (IllegalArgumentException ex) {
+                    Log.error("Error while handling " + message);
+                }
+            } else if (message.isReleased()) {
+                try {
+                    releaseKey(message);
+                } catch (IllegalArgumentException ex) {
+                    Log.error("Error while handling " + message);
+                }
             }
-        } else if (message.isReleased()) {
-            try {
-                releaseKey(message);
-            } catch (IllegalArgumentException ex) {
-                Log.error("Error while handling " + message);
-            }
-        }
+        });
     }
 
 
@@ -310,7 +320,7 @@ public class RemoteControlled extends RemoteControll implements CompressorEngine
 
     private void nativePressKey(int keyCode) {
         if (WinDesktop.isWindowsAndLockScreen()) {
-            CompletableFuture.runAsync(() -> RemoteClient.getRemoteClient().sendKeyControl(new RobotKeyControl(keyCode, 1)));
+            RemoteClient.getRemoteClient().sendKeyControl(new RobotKeyControl(keyCode, 1));
         } else {
             robot.keyPress(keyCode);
         }
@@ -318,7 +328,7 @@ public class RemoteControlled extends RemoteControll implements CompressorEngine
 
     private void nativeReleaseKey(int keyCode) {
         if (WinDesktop.isWindowsAndLockScreen()) {
-            CompletableFuture.runAsync(() -> RemoteClient.getRemoteClient().sendKeyControl(new RobotKeyControl(keyCode, 0)));
+            RemoteClient.getRemoteClient().sendKeyControl(new RobotKeyControl(keyCode, 0));
         } else {
             robot.keyRelease(keyCode);
         }

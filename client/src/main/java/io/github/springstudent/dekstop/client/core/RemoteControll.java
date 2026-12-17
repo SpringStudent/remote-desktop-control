@@ -24,6 +24,8 @@ import java.io.File;
 import java.util.List;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import static io.github.springstudent.dekstop.common.utils.RemoteUtils.REQUEST_URL_KEY;
 import static io.github.springstudent.dekstop.common.utils.RemoteUtils.TMP_PATH_KEY;
@@ -40,6 +42,16 @@ public abstract class RemoteControll implements ClipboardOwner, RemoteClpboardLi
     private static String uploadDir;
 
     private static String downloadDir;
+
+    /**
+     * 剪贴板文本/文件/图片涉及阻塞 HTTP 与磁盘 IO,不能占用 ForkJoinPool.commonPool,
+     * 否则会拖慢并行解压/渲染等依赖公共池的任务。
+     */
+    private static final ExecutorService CLIPBOARD_IO_EXECUTOR = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "ClipboardIO");
+        t.setDaemon(true);
+        return t;
+    });
 
     private Channel channel;
 
@@ -141,7 +153,7 @@ public abstract class RemoteControll implements ClipboardOwner, RemoteClpboardLi
                 } else {
                     return CmdResRemoteClipboard.CLIPBOARD_GETDATA_EMPTY;
                 }
-            });
+            }, CLIPBOARD_IO_EXECUTOR);
         } else if (clipboard.isDataFlavorAvailable(DataFlavor.imageFlavor)) {
             result = CompletableFuture.supplyAsync(() -> {
                 BufferedImage image = null;
@@ -170,7 +182,7 @@ public abstract class RemoteControll implements ClipboardOwner, RemoteClpboardLi
                 } else {
                     return CmdResRemoteClipboard.CLIPBOARD_GETDATA_EMPTY;
                 }
-            });
+            }, CLIPBOARD_IO_EXECUTOR);
         } else if (clipboard.isDataFlavorAvailable(DataFlavor.stringFlavor)) {
             result = CompletableFuture.supplyAsync(() -> {
                 String text = null;
@@ -187,9 +199,9 @@ public abstract class RemoteControll implements ClipboardOwner, RemoteClpboardLi
                 } else {
                     return CmdResRemoteClipboard.CLIPBOARD_GETDATA_EMPTY;
                 }
-            });
+            }, CLIPBOARD_IO_EXECUTOR);
         } else {
-            result = CompletableFuture.supplyAsync(() -> CmdResRemoteClipboard.CLIPBOARD_DATA_NOTSUPPORT);
+            result = CompletableFuture.supplyAsync(() -> CmdResRemoteClipboard.CLIPBOARD_DATA_NOTSUPPORT, CLIPBOARD_IO_EXECUTOR);
         }
         return result;
     }
@@ -269,7 +281,7 @@ public abstract class RemoteControll implements ClipboardOwner, RemoteClpboardLi
             } catch (Exception e) {
                 Log.error("setClipboard error", e);
             }
-        });
+        }, CLIPBOARD_IO_EXECUTOR);
     }
 
     protected boolean needSetClipboard(Cmd cmd) {
