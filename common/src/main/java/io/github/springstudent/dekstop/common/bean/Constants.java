@@ -49,26 +49,4 @@ public class Constants {
 
     public static final int RELAY_WRITE_BUFFER_HIGH_WATER_MARK = 256 * 1024;
 
-    /**
-     * 自适应压缩:瓦片编码后(压缩前)不超过该字节数的帧直接以 NONE 发送。
-     * 小帧的 zstd 固定开销占比高、压缩收益很小,跳过压缩更划算。
-     */
-    public static final int ADAPTIVE_SKIP_COMPRESSION_BYTES = 512;
-
-    /**
-     * 自适应压缩:脏瓦片占比达到该比例视为高动态画面(全屏滚动/视频/游戏)。
-     * 这类帧几乎每个瓦片都要压,压缩耗时随级别线性上升,降级到负级别换取吞吐。
-     */
-    public static final double ADAPTIVE_HIGH_DIRTY_RATIO = 0.5;
-
-    /**
-     * 自适应压缩:高动态画面使用的 ZSTD 负级别(-1 是"最快"档中压缩率最好的一档)。
-     */
-    public static final int ADAPTIVE_HIGH_DYNAMIC_ZSTD_LEVEL = -1;
-
-    /**
-     * 自适应压缩:高动态画面在用户配置级别上的降级幅度(配置 1 时最终取 -1,配置 9 时取 5)。
-     */
-    public static final int ADAPTIVE_HIGH_DYNAMIC_LEVEL_DROP = 4;
-
 }

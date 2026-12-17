@@ -184,7 +184,7 @@ public class CaptureEngine implements ReConfigurable<CaptureEngineConfiguration>
             final CaptureTile[] dirty = computeDirtyTiles(pixels, captureColors);
 
             if (dirty != null) {
-                final Capture capture = new Capture(captureId, reset.get(), skipped, 0, captureDimension, TILE_DIMENSION, dirty, captureColors);
+                final Capture capture = new Capture(captureId, reset.get(), skipped, 0, captureDimension, TILE_DIMENSION, dirty);
                 fireOnCaptured(capture); // might update the capture (i.e., merging with previous not sent yet)
                 updatePreviousCapture(capture);
                 reset.set(false);

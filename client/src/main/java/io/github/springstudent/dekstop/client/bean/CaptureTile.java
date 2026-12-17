@@ -53,7 +53,7 @@ public class CaptureTile {
 	 * Assisted to assistant : result of network data decompression.
 	 */
 	public CaptureTile(XYWH xywh, MemByteBuffer capture) {
-		this.checksum = computeChecksum(capture.rawBuffer(), 0, capture.size()); // cache usage (!)
+		this.checksum = computeChecksum(capture.getInternal(), 0, capture.size()); // cache usage (!)
 		this.position = new Position(xywh.x, xywh.y);
 		this.width = xywh.w;
 		this.height = xywh.h;
@@ -64,16 +64,13 @@ public class CaptureTile {
 
 	/**
 	 * Assisted to assistant : result of network data decompression (single level tile).
-	 * <p>
-	 * 单级瓦片在线上只传 2 个字节(瓦片编号 + 灰度/颜色值),不携带像素大小,
-	 * 所以必须由调用方按帧的彩色/灰阶模式传入 {@code color},决定物化缓冲区是 4 字节还是 1 字节/像素。
 	 */
-	public CaptureTile(XYWH xywh, byte singleLevel, boolean color) {
+	public CaptureTile(XYWH xywh, byte singleLevel) {
 		this.checksum = -1;
 		this.position = new Position(xywh.x, xywh.y);
 		this.width = xywh.w;
 		this.height = xywh.h;
-		final byte[] data = new byte[width * height * (color ? 4 : 1)];
+		final byte[] data = new byte[width * height * 4];
 		Arrays.fill(data, singleLevel);
 		this.capture = new MemByteBuffer(data);
 		this.singleLevel = singleLevel;
@@ -83,12 +80,12 @@ public class CaptureTile {
 	/**
 	 * Assisted to assistant : result of network data decompression (from the cache).
 	 */
-	public CaptureTile(XYWH xywh, CaptureTile cached, boolean color) {
+	public CaptureTile(XYWH xywh, CaptureTile cached) {
 		this.checksum = -1;
 		this.position = new Position(xywh.x, xywh.y);
 		this.width = xywh.w;
 		this.height = xywh.h;
-		this.capture = (cached == MISSING) ? new MemByteBuffer(new byte[width * height * (color ? 4 : 1)]) // black image (!)
+		this.capture = (cached == MISSING) ? new MemByteBuffer(new byte[width * height * 4]) // black image (!)
 				: cached.getCapture(); // sharing it (!)
 		this.singleLevel = -1;
 		this.fromCache = true;

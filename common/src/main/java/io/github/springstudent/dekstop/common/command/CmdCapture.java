@@ -73,8 +73,7 @@ public class CmdCapture extends Cmd {
             new CmdCompressorConf(compressionConfiguration).encode(out);
         }
         out.writeInt(payload.size());
-        // rawBuffer() 不拷贝,直接写有效区间,避免每帧多一次整帧 payload 拷贝
-        out.writeBytes(payload.rawBuffer(), 0, payload.size());
+        out.writeBytes(payload.getInternal(), 0, payload.size());
     }
 
     public static CmdCapture decode(ByteBuf in) throws IOException {

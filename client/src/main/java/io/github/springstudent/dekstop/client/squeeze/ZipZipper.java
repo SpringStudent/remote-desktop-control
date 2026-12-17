@@ -17,7 +17,7 @@ public class ZipZipper implements Zipper {
     public MemByteBuffer zip(MemByteBuffer unzipped) throws IOException {
 		final MemByteBuffer zipped = new MemByteBuffer();
 		final OutputStream zip = createZipOutputStream(zipped);
-		zip.write(unzipped.rawBuffer(), 0, unzipped.size());
+		zip.write(unzipped.getInternal(), 0, unzipped.size());
 		zip.flush();
 		zip.close();
 		return zipped;
@@ -44,7 +44,7 @@ public class ZipZipper implements Zipper {
 	}
 
 	private static InputStream createZipInputStream(MemByteBuffer zipped) throws IOException {
-		final ZipInputStream unzip = new ZipInputStream(new ByteArrayInputStream(zipped.rawBuffer(), 0, zipped.size()));
+		final ZipInputStream unzip = new ZipInputStream(new ByteArrayInputStream(zipped.getInternal(), 0, zipped.size()));
 		unzip.getNextEntry();
 		return unzip;
 	}

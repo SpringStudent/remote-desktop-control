@@ -6,7 +6,7 @@ import io.github.springstudent.dekstop.common.bean.MemByteBuffer;
 public class RegularRunLengthEncoder implements RunLengthEncoder {
     @Override
     public void runLengthEncode(MemByteBuffer out, MemByteBuffer capture) {
-        final byte[] xCapture = capture.rawBuffer();
+        final byte[] xCapture = capture.getInternal();
         final int len = capture.size();
         int pos = 0;
         int prev = Integer.MIN_VALUE;
@@ -48,7 +48,7 @@ public class RegularRunLengthEncoder implements RunLengthEncoder {
 
     @Override
     public void runLengthDecode(MemByteBuffer out, MemByteBuffer encoded) {
-        final byte[] xEncoded = encoded.rawBuffer();
+        final byte[] xEncoded = encoded.getInternal();
         final int len = encoded.size();
         int pos = 0;
         int prev = Integer.MIN_VALUE;
