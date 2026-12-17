@@ -16,7 +16,15 @@ public final class BigBrother {
         return INSTANCE;
     }
 
-    private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+    /**
+     * 单例监控调度器。daemon 线程:进程退出时不阻塞 JVM,
+     * 正常关闭路径由 shutdown() 显式回收(见 RemoteClient 的 shutdown hook)。
+     */
+    private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "BigBrother-Monitor");
+        t.setDaemon(true);
+        return t;
+    });
 
     /**
      * @param instantRatePeriod millis

@@ -134,16 +134,42 @@ public class RemoteControlled extends RemoteControll implements CompressorEngine
         fireCmd(new CmdReqCapture(deviceCode, CmdReqCapture.STOP_CAPTURE_BY_CONTROLLED));
     }
 
+    /**
+     * 供 Netty 事件循环线程调用:异步切换采集屏幕(内部会停掉旧采集引擎并重建)。
+     * start/stop 的异步封装(startAsync/stopAsync)由父类 {@link RemoteControll} 提供。
+     */
+    public void switchScreenAsync(int screenIndex) {
+        runLifecycle(() -> doSwitchScreen(screenIndex));
+    }
+
+    private void doSwitchScreen(int screenIndex) {
+        if (captureEngineConfiguration == null) {
+            Log.error("CaptureEngineConfiguration is null");
+            return;
+        }
+        if (captureEngine != null) {
+            captureEngine.stop();
+        }
+        captureEngine = new CaptureEngine(new RobotCaptureFactory(screenIndex));
+        captureEngine.configure(captureEngineConfiguration);
+        captureEngine.setNetworkAvailableCheck(this::isScreenChannelWritable);
+        if (compressorEngine != null) {
+            captureEngine.addListener(compressorEngine);
+        }
+        captureEngine.start();
+    }
+
     @Override
     public void handleCmd(Channel channel, Cmd cmd) {
         if (cmd.getType().equals(CmdType.ResCapture)) {
             CmdResCapture cmdResCapture = (CmdResCapture) cmd;
             if (cmdResCapture.getCode() == CmdResCapture.START_) {
                 RemoteClient.getRemoteClient().setControlledAndCloseSessionLabelVisible(true);
-                start();
+                // 引擎启停可能阻塞数秒(join(5000)),绝不能在 Netty 事件循环上执行
+                startAsync();
             } else if (cmdResCapture.getCode() == CmdResCapture.STOP_) {
                 RemoteClient.getRemoteClient().setControlledAndCloseSessionLabelVisible(false);
-                stop();
+                stopAsync();
             }
         } else if (cmd.getType().equals(CmdType.CaptureConfig)) {
             this.captureEngineConfiguration = ((CmdCaptureConf) cmd).getConfiguration();
@@ -168,21 +194,8 @@ public class RemoteControlled extends RemoteControll implements CompressorEngine
                 });
             }
         } else if (cmd.getType().equals(CmdType.SelectScreen)) {
-            int screenIndex = ((CmdSelectScreen) cmd).getScreenIndex();
-            if (captureEngineConfiguration == null) {
-                Log.error("CaptureEngineConfiguration is null");
-                return;
-            }
-            if (captureEngine != null) {
-                captureEngine.stop();
-            }
-            captureEngine = new CaptureEngine(new RobotCaptureFactory(screenIndex));
-            captureEngine.configure(captureEngineConfiguration);
-            captureEngine.setNetworkAvailableCheck(this::isScreenChannelWritable);
-            if (compressorEngine != null) {
-                captureEngine.addListener(compressorEngine);
-            }
-            captureEngine.start();
+            // 切屏内部会 stop 旧采集引擎(join 最多 5 秒),同样移出事件循环
+            switchScreenAsync(((CmdSelectScreen) cmd).getScreenIndex());
         } else if (cmd.getType().equals(CmdType.P2PAnswer)) {
             CmdP2PAnswer answer = (CmdP2PAnswer) cmd;
             if (answer.isSuccess()) {

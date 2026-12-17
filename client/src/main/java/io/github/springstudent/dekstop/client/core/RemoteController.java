@@ -183,7 +183,8 @@ public class RemoteController extends RemoteControll implements DeCompressorEngi
                 // 只有真正控制建立成功才记入连接历史(连同校验通过的密码一起缓存)
                 RemoteClient.getRemoteClient().onRemoteConnected(deviceCode, sessionPassword);
                 RemoteClient.getRemoteClient().getRemoteScreen().launch(cmdResCapture.getScreenNum());
-                start();
+                // start/stop 含等待型操作(await 2 秒/P2P close sync),移出事件循环执行
+                startAsync();
                 // 会话建立后把控制端当前配置同步给被控端:
                 // 否则被控端会沿用本机 Preferences 里上次残留的配置(例如灰阶),
                 // 表现为控制端默认彩色但首屏仍是灰白,只有手动切换一次才生效。
@@ -191,14 +192,14 @@ public class RemoteController extends RemoteControll implements DeCompressorEngi
                 sendCompressorConfiguration(compressorEngineConfiguration);
             } else if (cmdResCapture.getCode() == CmdResCapture.STOP) {
                 RemoteClient.getRemoteClient().getRemoteScreen().close();
-                stop();
+                stopAsync();
             } else if (cmdResCapture.getCode() == CmdResCapture.STOP_BYCONTROLLED) {
                 RemoteClient.getRemoteClient().getRemoteScreen().close();
-                stop();
+                stopAsync();
                 showMessageDialog("被控制端断开了连接", JOptionPane.ERROR_MESSAGE);
             } else if (cmdResCapture.getCode() == CmdResCapture.STOP_CHANNELINACTIVE) {
                 RemoteClient.getRemoteClient().getRemoteScreen().close();
-                stop();
+                stopAsync();
                 showMessageDialog("被控制端不在线", JOptionPane.ERROR_MESSAGE);
             } else if (cmdResCapture.getCode() == CmdResCapture.OFFLINE) {
                 showMessageDialog("被控制端不在线", JOptionPane.ERROR_MESSAGE);
@@ -529,7 +530,7 @@ public class RemoteController extends RemoteControll implements DeCompressorEngi
             }
         };
         configure.putValue(Action.SHORT_DESCRIPTION, "重置屏幕捕获");
-        configure.putValue(Action.SMALL_ICON, getOrCreateIcon("reset_capture.png"));
+        configure.putValue(Action.SMALL_ICON, getOrCreateIcon("reset_capture.png", RemoteScreen.TOOLBAR_ICON_SIZE));
         return configure;
     }
 
@@ -658,7 +659,7 @@ public class RemoteController extends RemoteControll implements DeCompressorEngi
             }
         };
         getRemoteClipboard.putValue(Action.SHORT_DESCRIPTION, "获取远程粘贴板");
-        getRemoteClipboard.putValue(Action.SMALL_ICON, getOrCreateIcon("down.png"));
+        getRemoteClipboard.putValue(Action.SMALL_ICON, getOrCreateIcon("down.png", RemoteScreen.TOOLBAR_ICON_SIZE));
         return getRemoteClipboard;
     }
 
@@ -680,7 +681,7 @@ public class RemoteController extends RemoteControll implements DeCompressorEngi
             }
         };
         setRemoteClipboard.putValue(Action.SHORT_DESCRIPTION, "发送本机粘贴板");
-        setRemoteClipboard.putValue(Action.SMALL_ICON, getOrCreateIcon("up.png"));
+        setRemoteClipboard.putValue(Action.SMALL_ICON, getOrCreateIcon("up.png", RemoteScreen.TOOLBAR_ICON_SIZE));
         return setRemoteClipboard;
     }
 

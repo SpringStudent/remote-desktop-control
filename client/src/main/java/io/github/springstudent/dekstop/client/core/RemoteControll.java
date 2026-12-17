@@ -53,6 +53,21 @@ public abstract class RemoteControll implements ClipboardOwner, RemoteClpboardLi
         return t;
     });
 
+    /**
+     * 会话生命周期操作(启停引擎/切屏/停 P2P)专用单线程执行器,控制端/被控端共用此模板。
+     * <p>
+     * 引擎启停是等待型操作(采集线程 join(5000)、压缩器 await(2s)、P2P close().sync()),
+     * 绝不能直接跑在 Netty 事件循环线程上:期间该通道的心跳/键鼠/画面命令全部停滞,
+     * 可能被对端误判掉线。各子类实例持有一个独立执行器,单线程 FIFO 保证"停旧会话"
+     * 与"启新会话"按命令到达顺序执行,断开重连(stopClient 触发的 stopAsync)与
+     * 紧随其后的新会话 startAsync 也不会颠倒顺序。
+     */
+    private final ExecutorService lifecycleExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "SessionLifecycle");
+        t.setDaemon(true);
+        return t;
+    });
+
     private volatile Channel channel;
 
     private volatile Channel p2pChannel;
@@ -337,6 +352,31 @@ public abstract class RemoteControll implements ClipboardOwner, RemoteClpboardLi
     }
 
     public void stop() {
+    }
+
+    protected void runLifecycle(Runnable task) {
+        lifecycleExecutor.execute(() -> {
+            try {
+                task.run();
+            } catch (Throwable t) {
+                // 不能让异常逃逸到执行器线程被兜底逻辑杀进程,也不能静默吞掉
+                Log.error("session lifecycle task failed", t);
+            }
+        });
+    }
+
+    /**
+     * 供 Netty 事件循环线程调用:在生命周期执行器上异步执行 {@link #start()}。
+     */
+    public void startAsync() {
+        runLifecycle(this::start);
+    }
+
+    /**
+     * 供 Netty 事件循环线程调用:在生命周期执行器上异步执行 {@link #stop()}。
+     */
+    public void stopAsync() {
+        runLifecycle(this::stop);
     }
 
     @Override

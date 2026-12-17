@@ -26,8 +26,11 @@ public class NettyDecoder extends ByteToMessageDecoder {
         Cmd.decodeMagicNumber(byteBuf);
         CmdType cmdType = Cmd.decodeEnum(byteBuf, CmdType.class);
         int wireSize = Cmd.decodeWireSize(byteBuf);
-        if (wireSize < 0 || wireSize > Constants.MAX_FRAME_SIZE) {
-            throw new CorruptedFrameException(format("invalid wireSize=%d, cmdType=%s", wireSize, cmdType));
+        // 分层上限:画面帧才可能合法地大(全量复位帧),控制类命令负载都很小,单独收紧,
+        // 防止恶意 wireSize 让未到齐帧的累积缓冲按 64MB 级别占用堆内存。
+        final int maxWireSize = cmdType == CmdType.Capture ? Constants.MAX_FRAME_SIZE : Constants.MAX_CONTROL_FRAME_SIZE;
+        if (wireSize < 0 || wireSize > maxWireSize) {
+            throw new CorruptedFrameException(format("invalid wireSize=%d, cmdType=%s, maxWireSize=%d", wireSize, cmdType, maxWireSize));
         }
         if (byteBuf.readableBytes() < wireSize) {
             byteBuf.resetReaderIndex();

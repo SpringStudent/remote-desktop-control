@@ -52,7 +52,17 @@ public class Constants {
     /**
      * 单帧负载上限(字节)。超过该值的帧视为非法协议数据并立即断开连接,
      * 避免恶意/异常 wireSize 让解码缓冲区无限累积。
+     * <p>
+     * 仅对画面帧(Capture)生效:最大合法值出现在"全量复位帧"——
+     * 4K 彩屏未压缩约 34MB,取 48MB 留出余量。
      */
-    public static final int MAX_FRAME_SIZE = 64 * 1024 * 1024;
+    public static final int MAX_FRAME_SIZE = 48 * 1024 * 1024;
+
+    /**
+     * 控制类命令单帧负载上限(字节)。
+     * 除 Capture 外的命令负载都很小(键鼠/配置/文本剪贴板等,通常几 KB),
+     * 单独收紧到 16MB:恶意 wireSize 不再能让解码缓冲按 64MB 级别累积。
+     */
+    public static final int MAX_CONTROL_FRAME_SIZE = 16 * 1024 * 1024;
 
 }

@@ -22,6 +22,7 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import java.io.OutputStream;
 import java.net.URLEncoder;
+import java.sql.SQLIntegrityConstraintViolationException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
@@ -63,7 +64,9 @@ public class FileServiceImpl implements FileService {
             progress.setFileMd5(md5);
             progress.setFileSize(fileSize);
             progress.setFinishSize(0L);
-            fileUploadProgressDao.save(progress);
+            // 幂等插入:并发 quickUpload 同一 md5 时由 INSERT IGNORE + fileMd5 唯一索引兜底,
+            // 返回 0 表示另一请求已创建进度记录,结果同为"需完整上传"
+            fileUploadProgressDao.saveIgnore(progress);
         }
         return "-1";
     }
@@ -76,11 +79,8 @@ public class FileServiceImpl implements FileService {
             return true;
         } else if (fileChunk != null) {
             fileChunkDao.deleteWithCriteria(new Criteria().where(FileChunk::getChunkName, md5).and(FileChunk::getChunkNo, chunkNo));
-            FileUploadProgress fileUploadProgress = fileUploadProgressDao.queryOne(new Criteria().where(FileUploadProgress::getFileMd5, md5));
-            if (fileUploadProgress != null) {
-                fileUploadProgress.setFinishSize(fileUploadProgress.getFinishSize() - fileChunk.getChunkSize());
-                fileUploadProgressDao.update(fileUploadProgress);
-            }
+            // 原子递减进度,替代"查出实体→内存加减→整行回写"的读改写(并发下会互相覆盖)
+            fileUploadProgressDao.decreaseFinishSize(md5, fileChunk.getChunkSize());
         }
         return false;
     }
@@ -109,12 +109,22 @@ public class FileServiceImpl implements FileService {
             fileChunk.setChunkName(md5);
             fileChunk.setChunkSize(chunkSize);
             fileChunk.setId(IdUtil.fastSimpleUUID());
-            fileChunkDao.uploadFile(fileChunk, chunk);
-            Long finishSize = fileUploadProgress.getFinishSize();
-            if (finishSize + chunkSize == fileSize) {
+            try {
+                fileChunkDao.uploadFile(fileChunk, chunk);
+            } catch (SQLIntegrityConstraintViolationException e) {
+                // 并发上传同一分片:file_chunk 的 UNIQUE(chunkName, chunkNo) 兜底,
+                // 该分片已被其他请求接收并记账,视为"已上传",不再重复递改进度
+                return "-1";
+            }
+            // 原子递增进度后重查:并发分片同时递增时,只有把进度精确推到 fileSize 的那次判定为"上传完成"
+            fileUploadProgressDao.increaseFinishSize(md5, chunkSize);
+            FileUploadProgress progressAfter = fileUploadProgressDao.queryOne(new Criteria().where(FileUploadProgress::getFileMd5, md5));
+            if (progressAfter == null) {
+                throw new FileException("文件上传进度已被删除");
+            }
+            long finishSize = progressAfter.getFinishSize();
+            if (finishSize == fileSize) {
                 //上传完成
-                fileUploadProgress.setFinishSize(fileSize);
-                fileUploadProgressDao.update(fileUploadProgress);
                 String fileInfoId = IdUtil.fastSimpleUUID();
                 FileInfo fileInfo = new FileInfo();
                 fileInfo.setId(fileInfoId);
@@ -129,11 +139,10 @@ public class FileServiceImpl implements FileService {
                 fileInfo.setUploadTime(new Date());
                 fileInfoDao.save(fileInfo);
                 return fileInfoId;
-            } else if (finishSize + chunkSize < fileSize) {
-                fileUploadProgress.setFinishSize(finishSize + chunkSize);
-                fileUploadProgressDao.update(fileUploadProgress);
+            } else if (finishSize < fileSize) {
+                // 未完成:进度已在 SQL 中原子递增,无需回写
             } else {
-                // finishSize + chunkSize > fileSize:拒绝并回滚(方法带事务)
+                // finishSize > fileSize:拒绝并回滚(方法带事务,分片插入与进度递增一并回滚)
                 throw new FileException("分片超出文件大小");
             }
         }

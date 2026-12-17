@@ -36,14 +36,22 @@ public class RobotsClient {
     private ObjectInputStream in;
 
     /**
-     * 监听线程池
+     * 监听线程池。daemon 线程:避免 close() 未被调用时线程阻塞 JVM 退出。
      */
-    private final ExecutorService listenExecutor = Executors.newCachedThreadPool();
+    private final ExecutorService listenExecutor = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "Robots-Listen");
+        t.setDaemon(true);
+        return t;
+    });
 
     /**
-     * 重连线程池
+     * 重连线程池。daemon 线程:避免 close() 未被调用时线程阻塞 JVM 退出。
      */
-    private final ScheduledExecutorService retryExecutor = Executors.newSingleThreadScheduledExecutor();
+    private final ScheduledExecutorService retryExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "Robots-Retry");
+        t.setDaemon(true);
+        return t;
+    });
 
     private final int reconnectDelayMillis = 1500;
 

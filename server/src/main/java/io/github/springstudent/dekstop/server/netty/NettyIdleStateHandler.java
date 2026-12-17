@@ -21,6 +21,15 @@ public class NettyIdleStateHandler extends IdleStateHandler {
     }
 
     @Override
+    public void channelActive(ChannelHandlerContext ctx) throws Exception {
+        // 连接建立即写入读时间锚点:之后 readerTime 永不为 null,空连接同样能被超时回收。
+        // 否则"连上后从未发过消息"的连接会永久驻留(SO_KEEPALIVE 2 小时级才生效),
+        // 慢滴攻击(声明大帧后慢慢喂字节)也不会触发 channelRead0,一样打不到时间戳。
+        NettyUtils.updateReaderTime(ctx.channel(), System.currentTimeMillis());
+        super.channelActive(ctx);
+    }
+
+    @Override
     protected void channelIdle(ChannelHandlerContext ctx, IdleStateEvent evt) throws Exception {
         if (!ctx.channel().config().isAutoRead()) {
             // 施加背压期间(见 NettyServerHandler)我们主动停止读取该通道,心跳和画面都到不了,

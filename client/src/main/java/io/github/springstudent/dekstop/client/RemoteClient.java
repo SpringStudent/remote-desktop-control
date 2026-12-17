@@ -2,6 +2,7 @@ package io.github.springstudent.dekstop.client;
 
 import io.github.springstudent.dekstop.client.config.ClientConfigStore;
 import io.github.springstudent.dekstop.client.core.*;
+import io.github.springstudent.dekstop.client.monitor.BigBrother;
 import io.github.springstudent.dekstop.client.netty.RemoteChannelHandler;
 import io.github.springstudent.dekstop.client.netty.RemoteStateIdleHandler;
 import io.github.springstudent.dekstop.common.command.*;
@@ -76,6 +77,15 @@ public class RemoteClient extends RemoteFrame {
         this.controlled = new RemoteControlled(p2pBindAddress, p2pBindPort);
         this.controller = new RemoteController();
         this.remoteScreen = new RemoteScreen();
+        // JVM 退出(EXIT_ON_CLOSE / System.exit)时统一回收常驻线程池,
+        // 之前 RobotsClient.close() 与 BigBrother.shutdown() 没有任何调用点。
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            try {
+                robotsClient.close();
+            } finally {
+                BigBrother.get().shutdown();
+            }
+        }, "remote-client-shutdown"));
         this.connectServer();
     }
 
@@ -214,8 +224,12 @@ public class RemoteClient extends RemoteFrame {
         Log.info("Remote client disconnected from server...");
 //        showMessageDialog("连接异常", JOptionPane.ERROR_MESSAGE);
         remoteScreen.close();
-        controller.stop();
-        controlled.stop();
+        // 本方法由 RemoteChannelHandler.channelInactive 在 Netty 事件循环线程调用:
+        // controller/controlled 的 stop 含 join(5000)/await(2s) 等阻塞等待,
+        // 移到各自生命周期执行器异步执行,事件循环立刻走重连,旧会话资源在后台回收。
+        // 两个执行器各自 FIFO,保证重连后新会话的 startAsync 一定排在本次 stopAsync 之后。
+        controller.stopAsync();
+        controlled.stopAsync();
         connectStatus = false;
         updateConnectionStatus(false);
         setControlledAndCloseSessionLabelVisible(false);

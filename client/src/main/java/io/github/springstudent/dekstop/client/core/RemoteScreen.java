@@ -33,6 +33,11 @@ public class RemoteScreen extends JFrame {
 
     private static final int OFFSET = 6;
 
+    /**
+     * 顶部工具栏图标边长: 原图 24px 偏大,缩到 16px 降低工具栏高度,给远程画面留出更多空间。
+     */
+    public static final int TOOLBAR_ICON_SIZE = 16;
+
     private transient Listeners<RemoteScreenListener> listeners = new Listeners();
 
     private ArrayList<Counter<?>> counters = new ArrayList<>();
@@ -61,6 +66,18 @@ public class RemoteScreen extends JFrame {
     private JMenu optionsMenu;
 
     private JMenu selectScreenMenu;
+
+    private JMenuBar menuBar;
+
+    private JCheckBoxMenuItem fullScreenItem;
+
+    private Rectangle windowedBounds;
+
+    private int windowedExtendedState;
+
+    private boolean windowedFitToScreen;
+
+    private boolean fullScreenActive;
 
     private JCheckBoxMenuItem fitToScreenItem;
 
@@ -114,15 +131,13 @@ public class RemoteScreen extends JFrame {
     }
 
     private void initMenuBar() {
-        JMenuBar menuBar = new JMenuBar();
+        this.menuBar = new JMenuBar();
+        this.menuBar.setBorder(BorderFactory.createEmptyBorder(1, 2, 1, 2));
         // 适配屏幕菜单项
         fitToScreenItem = new JCheckBoxMenuItem(new AbstractAction("适配屏幕") {
             @Override
             public void actionPerformed(ActionEvent ev) {
-                fitToScreenActivated.set(!fitToScreenActivated.get());
-                fitToScreenItem.setSelected(fitToScreenActivated.get());
-                // 画面静止时不会再有新帧到达,必须立刻同步面板尺寸,不能只等 onDeCompressed
-                refreshFitToScreen();
+                applyFitToScreen(!fitToScreenActivated.get());
             }
         });
         // 保持宽高比菜单项
@@ -135,8 +150,13 @@ public class RemoteScreen extends JFrame {
             }
         });
         keepAspectRatioItem.setEnabled(false);
-        // 根据适配屏幕的状态动态控制保持宽高比的可见性
-        fitToScreenItem.addActionListener(e -> keepAspectRatioItem.setEnabled(fitToScreenActivated.get()));
+        // 全屏菜单项: 小分辨率屏幕上隐藏系统标题栏/工具栏/状态栏,让远程画面占满屏幕
+        fullScreenItem = new JCheckBoxMenuItem(new AbstractAction("全屏 (F11)") {
+            @Override
+            public void actionPerformed(ActionEvent ev) {
+                toggleFullScreen();
+            }
+        });
         // 会话配置
         JMenuItem sessionConfigItem = new JMenuItem(RemoteClient.getRemoteClient().getController().createCaptureConfigurationAction());
         // 压缩设置
@@ -144,6 +164,8 @@ public class RemoteScreen extends JFrame {
 
         // 菜单分组
         this.optionsMenu = new JMenu("选项");
+        optionsMenu.add(fullScreenItem);
+        optionsMenu.addSeparator();
         optionsMenu.add(fitToScreenItem);
         optionsMenu.add(keepAspectRatioItem);
         optionsMenu.addSeparator();
@@ -201,7 +223,7 @@ public class RemoteScreen extends JFrame {
             }
         };
         sendWindowsKey.putValue(Action.SHORT_DESCRIPTION, "发送win键(mac的command)");
-        sendWindowsKey.putValue(Action.SMALL_ICON, getOrCreateIcon("win.png"));
+        sendWindowsKey.putValue(Action.SMALL_ICON, getOrCreateIcon("win.png", TOOLBAR_ICON_SIZE));
         return sendWindowsKey;
     }
 
@@ -218,7 +240,7 @@ public class RemoteScreen extends JFrame {
             }
         };
         sendCtrlKey.putValue(Action.SHORT_DESCRIPTION, "发送ctrl键");
-        sendCtrlKey.putValue(Action.SMALL_ICON, getOrCreateIcon("ctrl.png"));
+        sendCtrlKey.putValue(Action.SMALL_ICON, getOrCreateIcon("ctrl.png", TOOLBAR_ICON_SIZE));
         return sendCtrlKey;
     }
 
@@ -343,11 +365,20 @@ public class RemoteScreen extends JFrame {
         addKeyListener(new KeyAdapter() {
             @Override
             public void keyPressed(KeyEvent ev) {
+                if (ev.getKeyCode() == KeyEvent.VK_F11) {
+                    ev.consume();
+                    toggleFullScreen();
+                    return;
+                }
                 fireOnKeyPressed(ev.getKeyCode(), ev.getKeyChar());
             }
 
             @Override
             public void keyReleased(KeyEvent ev) {
+                if (ev.getKeyCode() == KeyEvent.VK_F11) {
+                    ev.consume();
+                    return;
+                }
                 fireOnKeyReleased(ev.getKeyCode(), ev.getKeyChar());
             }
         });
@@ -444,6 +475,9 @@ public class RemoteScreen extends JFrame {
             sessionTimer.stop();
             sessionTimer = null;
         }
+        if (fullScreenActive) {
+            exitFullScreen();
+        }
         this.setVisible(false);
         this.dispose();
     }
@@ -517,6 +551,90 @@ public class RemoteScreen extends JFrame {
         computeScaleFactors(image.getWidth(), image.getHeight(), keepAspectRatioActivated.get());
         screenPannel.refreshFitLayout();
         screenPanelWrapper.getViewport().setViewPosition(new Point(0, 0));
+    }
+
+    /**
+     * 统一设置「适配屏幕」状态并同步菜单勾选、宽高比可用性与画面布局。
+     */
+    private void applyFitToScreen(final boolean activate) {
+        fitToScreenActivated.set(activate);
+        if (fitToScreenItem != null) {
+            fitToScreenItem.setSelected(activate);
+        }
+        if (keepAspectRatioItem != null) {
+            keepAspectRatioItem.setEnabled(activate);
+        }
+        refreshFitToScreen();
+    }
+
+    /**
+     * 切换全屏: 隐藏系统标题栏、顶部工具栏与底部状态栏,让远程画面占满整块屏幕,
+     * 适合分辨率较小的电脑远程控制时避免窗口装饰挤占可用高度。
+     */
+    private void toggleFullScreen() {
+        if (!SwingUtilities.isEventDispatchThread()) {
+            SwingUtilities.invokeLater(this::toggleFullScreen);
+            return;
+        }
+        if (fullScreenActive) {
+            exitFullScreen();
+        } else {
+            enterFullScreen();
+        }
+    }
+
+    private void enterFullScreen() {
+        if (fullScreenActive) {
+            return;
+        }
+        fullScreenActive = true;
+        windowedBounds = getBounds();
+        windowedExtendedState = getExtendedState();
+        windowedFitToScreen = fitToScreenActivated.get();
+        if (fullScreenItem != null) {
+            fullScreenItem.setSelected(true);
+        }
+        setJMenuBar(null);
+        if (statusBar != null) {
+            statusBar.setVisible(false);
+        }
+        GraphicsDevice device = getGraphicsConfiguration().getDevice();
+        if (device.isFullScreenSupported()) {
+            device.setFullScreenWindow(this);
+        } else {
+            // 不支持独占全屏的平台上退化为最大化并隐藏工具栏/状态栏
+            setExtendedState(JFrame.MAXIMIZED_BOTH);
+        }
+        applyFitToScreen(true);
+        revalidate();
+        repaint();
+    }
+
+    private void exitFullScreen() {
+        if (!fullScreenActive) {
+            return;
+        }
+        GraphicsDevice device = getGraphicsConfiguration().getDevice();
+        if (device.getFullScreenWindow() == this) {
+            device.setFullScreenWindow(null);
+        }
+        fullScreenActive = false;
+        setJMenuBar(menuBar);
+        if (statusBar != null) {
+            statusBar.setVisible(true);
+        }
+        if (windowedExtendedState != 0) {
+            setExtendedState(windowedExtendedState);
+        } else if (windowedBounds != null) {
+            setExtendedState(JFrame.NORMAL);
+            setBounds(windowedBounds);
+        }
+        applyFitToScreen(windowedFitToScreen);
+        if (fullScreenItem != null) {
+            fullScreenItem.setSelected(false);
+        }
+        revalidate();
+        repaint();
     }
 
     private void resizeWindow(int sourceWidth, int sourceHeight) {
