@@ -12,8 +12,7 @@ import java.awt.*;
 import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.Arrays;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
@@ -94,7 +93,11 @@ public final class Compressor {
     }
 
     public MemByteBuffer compress(TileCache cache, Capture capture) throws IOException {
-        final MemByteBuffer encoded = new MemByteBuffer();
+        if (capture.isReset()) {
+            Log.debug("Clear compressor cache [tile:" + capture.getId() + "]");
+            cache.clear(); // here for symmetry with the de-compressor (!)
+        }
+        final MemByteBuffer encoded = new MemByteBuffer(estimateEncodedSize(cache, capture));
         encoded.writeInt(capture.getId());
         // 帧头 reset 字节复用(不增加字节数): bit0 = reset, bit1 = color, bit2 = 本帧带模式标志。
         // 每帧都携带修复后的帧模式,而不是只在 reset 帧携带:
@@ -105,10 +108,6 @@ public final class Compressor {
         encoded.write(flags);
         encoded.write(capture.getSkipped()); // as a byte (!)
         encoded.write(capture.getMerged()); // as a byte (!)
-        if (capture.isReset()) {
-            Log.debug("Clear compressor cache [tile:" + capture.getId() + "]");
-            cache.clear(); // here for symmetry with the de-compressor (!)
-        }
         encoded.writeShort(capture.getWidth());
         encoded.writeShort(capture.getHeight());
         encoded.writeShort(capture.getTWidth());
@@ -129,6 +128,33 @@ public final class Compressor {
             }
         }
         return zipper.zip(encoded);
+    }
+
+    /**
+     * 预估未压缩帧大小(帧头 + 标记字节 + 单级/缓存命中/未缓存瓦片),
+     * 用于一次性预分配输出缓冲区,避免写入过程中反复 Arrays.copyOf 扩容。
+     */
+    private static int estimateEncodedSize(TileCache cache, Capture capture) {
+        // int id(4) + flags(1) + skipped(1) + merged(1) + 4 个 short 尺寸(8)
+        int size = 15;
+        final CaptureTile[] tiles = capture.getDirtyTiles();
+        size += (tiles.length >> 6) + 2; // marker 字节上界
+        for (int idx = 0; idx < tiles.length; idx++) {
+            final CaptureTile tile = tiles[idx];
+            if (tile == null) {
+                continue;
+            }
+            if (tile.getSingleLevel() >= 0) {
+                size += 2; // single-level short
+            } else if (cache.contains(cache.getCacheId(tile))) {
+                size += 6; // short marker + int cacheId
+            } else {
+                // short marker + RLE 数据(通常不超过原始大小,保留少量膨胀余量)
+                final int captureSize = tile.getCaptureSize();
+                size += 2 + captureSize + (captureSize >> 7) + 8;
+            }
+        }
+        return Math.max(64, size);
     }
 
     /**
@@ -155,8 +181,8 @@ public final class Compressor {
 
     private static void encodeTile(TileCache cache, RunLengthEncoder encoder, MemByteBuffer encoded, CaptureTile tile) {
         // single-level tile : [ 0 .. 256 [
-        if (tile.getSingleLevel() != -1) {
-            encoded.writeShort(tile.getSingleLevel() & 0xFF);
+        if (tile.getSingleLevel() >= 0) {
+            encoded.writeShort(tile.getSingleLevel());
             return;
         }
         // multi-level tile : cached [256]
@@ -170,7 +196,7 @@ public final class Compressor {
         // multi-level tile (not-cached) [ -32768 .. 0 [
         final int mark = encoded.mark();
         encoded.writeShort(42); // dunno yet (!)
-        encoder.runLengthEncode(encoded, tile.getCapture());
+        encoder.runLengthEncode(encoded, tile.getCaptureBytes(), tile.getCaptureSize());
         encoded.writeLenAsShort(mark);
         cache.add(tile);
     }
@@ -207,8 +233,12 @@ public final class Compressor {
         }
         final int cSkipped = in.readUnsignedByte();
         final int cMerged = in.readUnsignedByte();
-        final Dimension captureDimension = new Dimension(in.readShort(), in.readShort());
-        final Dimension tileDimension = new Dimension(in.readShort(), in.readShort());
+        final int captureWidth = in.readShort();
+        final int captureHeight = in.readShort();
+        final int tileWidth = in.readShort();
+        final int tileHeight = in.readShort();
+        final Dimension captureDimension = new Dimension(captureWidth, captureHeight);
+        final Dimension tileDimension = new Dimension(tileWidth, tileHeight);
         final CaptureTile.XYWH[] xywh = CaptureTile.getXYWH(captureDimension.width, captureDimension.height, tileDimension.width, tileDimension.height);
         final CaptureTile[] dirty = new CaptureTile[xywh.length];
         // 本帧已在帧头声明的模式(新版编码端每帧都带);用于校验缓存瓦片的像素大小
@@ -216,8 +246,11 @@ public final class Compressor {
 
         // 单级瓦片(整块同色)和缓存缺失瓦片在线上不携带像素大小,要等整帧的彩色/灰阶判定出来之后再物化,
         // 否则灰阶帧如果只脏了几个单级瓦片,会被物化成 4 字节/像素而误判成彩色帧。
-        final List<int[]> singleLevelTiles = new ArrayList<>(); // [tidx, value]
-        final List<Integer> missingCachedTiles = new ArrayList<>();
+        // 用两个可复用增长的原生 int 数组替代每瓦片 new int[2]/ArrayList,减少每帧小对象分配。
+        int[] singleLevels = null; // pairs [tidx, value]
+        int singleCount = 0;
+        int[] missingCachedTiles = null;
+        int missingCount = 0;
         boolean grayEvidence = false;
         boolean colorEvidence = false;
 
@@ -226,17 +259,31 @@ public final class Compressor {
             final int markerCount = in.readByte();
             if (markerCount > 0) // non-null tile(s)
             {
+                if (markerCount > dirty.length - idx) {
+                    throw new IOException("invalid markerCount " + markerCount + ", remaining tiles=" + (dirty.length - idx));
+                }
                 for (int tidx = idx; tidx < idx + markerCount; tidx++) {
                     final int value = in.readShort();
                     if (value >= 0 && value < 256) // single-level: 长度取决于模式,延迟物化
                     {
-                        singleLevelTiles.add(new int[] { tidx, value });
+                        if (singleLevels == null) {
+                            singleLevels = new int[16];
+                        } else if (singleCount + 2 > singleLevels.length) {
+                            singleLevels = Arrays.copyOf(singleLevels, singleLevels.length * 2);
+                        }
+                        singleLevels[singleCount++] = tidx;
+                        singleLevels[singleCount++] = value;
                     } else if (value == 256) // multi-level (cached)
                     {
                         final CaptureTile cached = cache.get(in.readInt());
                         if (cached == CaptureTile.MISSING || !cacheTileMatchesMode(cached, frameExplicitColor)) {
                             // 缓存缺失,或缓存里的瓦片像素大小与本帧模式不一致(旧模式残留),按缺失处理
-                            missingCachedTiles.add(tidx);
+                            if (missingCachedTiles == null) {
+                                missingCachedTiles = new int[8];
+                            } else if (missingCount >= missingCachedTiles.length) {
+                                missingCachedTiles = Arrays.copyOf(missingCachedTiles, missingCachedTiles.length * 2);
+                            }
+                            missingCachedTiles[missingCount++] = tidx;
                         } else {
                             dirty[tidx] = new CaptureTile(xywh[tidx], cached, false);
                             if (isGraySized(dirty[tidx])) {
@@ -245,9 +292,12 @@ public final class Compressor {
                                 colorEvidence = true;
                             }
                         }
-                    } else // multi-level (not cached)
+                    } else // multi-level (not cached): 线上为负数长度,正值或绝对值越界均为损坏帧
                     {
-                        processUncached(cache, in, xywh[tidx], dirty, tidx, value);
+                        if (value >= 0 || -value > 32768) {
+                            throw new IOException("invalid uncached tile marker: " + value);
+                        }
+                        processUncached(cache, in, xywh[tidx], dirty, tidx, value, frameExplicitColor);
                         if (isGraySized(dirty[tidx])) {
                             grayEvidence = true;
                         } else {
@@ -258,7 +308,11 @@ public final class Compressor {
                 idx += markerCount;
             } else // null tile(s)
             {
-                idx += (-markerCount + 1);
+                final int skip = -markerCount + 1;
+                if (skip > dirty.length - idx) {
+                    throw new IOException("invalid null markerCount " + markerCount + ", remaining tiles=" + (dirty.length - idx));
+                }
+                idx += skip;
             }
         }
 
@@ -288,10 +342,12 @@ public final class Compressor {
         }
         LAST_FRAME_COLOR.set(cColor);
 
-        for (int[] pending : singleLevelTiles) {
-            dirty[pending[0]] = new CaptureTile(xywh[pending[0]], (byte) pending[1], cColor);
+        for (int idxSingle = 0; idxSingle < singleCount; idxSingle += 2) {
+            final int tidx = singleLevels[idxSingle];
+            dirty[tidx] = new CaptureTile(xywh[tidx], (byte) singleLevels[idxSingle + 1], cColor);
         }
-        for (int tidx : missingCachedTiles) {
+        for (int idxMissing = 0; idxMissing < missingCount; idxMissing++) {
+            final int tidx = missingCachedTiles[idxMissing];
             dirty[tidx] = new CaptureTile(xywh[tidx], CaptureTile.MISSING, cColor);
         }
         return new Capture(cId, cReset, cSkipped, cMerged, captureDimension, tileDimension, dirty, cColor);
@@ -301,7 +357,7 @@ public final class Compressor {
      * 解码出的瓦片是否为"1 字节/像素"的灰阶瓦片(字节数 == 宽*高)。
      */
     private static boolean isGraySized(CaptureTile tile) {
-        return tile.getCapture().size() == tile.getWidth() * tile.getHeight();
+        return tile.getCaptureSize() == tile.getWidth() * tile.getHeight();
     }
 
     /**
@@ -314,18 +370,27 @@ public final class Compressor {
         }
         final int pixels = cached.getWidth() * cached.getHeight();
         final int expected = explicitColor ? pixels * 4 : pixels;
-        return cached.getCapture() != null && cached.getCapture().size() == expected;
+        return cached.getCaptureBytes() != null && cached.getCaptureSize() == expected;
     }
 
-    private void processUncached(TileCache cache, DataInputStream in, CaptureTile.XYWH xywh, CaptureTile[] dirty, int tidx, int value) throws IOException {
-        final byte[] tdata = new byte[-value];
+    private void processUncached(TileCache cache, DataInputStream in, CaptureTile.XYWH xywh, CaptureTile[] dirty, int tidx, int value, Boolean frameExplicitColor) throws IOException {
+        final int expectedBytes = -value;
+        final byte[] tdata = new byte[expectedBytes];
         int toffset = 0;
-        int tcount;
-        while ((tcount = in.read(tdata, toffset, tdata.length - toffset)) > 0) {
+        while (toffset < expectedBytes) {
+            final int tcount = in.read(tdata, toffset, expectedBytes - toffset);
+            if (tcount < 0) {
+                throw new IOException("unexpected EOF while reading tile data: expected=" + expectedBytes + ", got=" + toffset);
+            }
             toffset += tcount;
         }
-        final MemByteBuffer out = new MemByteBuffer();
-        rle.runLengthDecode(out, new MemByteBuffer(tdata));
+        final int pixels = xywh.getWidth() * xywh.getHeight();
+        // 帧头已声明灰阶时按 1 字节/像素预分配,其余情况按 4 字节/像素预分配解码输出
+        final MemByteBuffer out = new MemByteBuffer(pixels * (Boolean.FALSE.equals(frameExplicitColor) ? 1 : 4));
+        rle.runLengthDecode(out, tdata, tdata.length);
+        if (out.size() != pixels && out.size() != pixels * 4) {
+            throw new IOException("invalid decoded tile size " + out.size() + ", pixels=" + pixels);
+        }
         dirty[tidx] = new CaptureTile(xywh, out);
         cache.add(dirty[tidx]);
     }

@@ -88,21 +88,30 @@ public class FileServiceImpl implements FileService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public String uploadFileChunk(MultipartFile chunk, String md5, Integer chunkNo, String fileName) throws Exception {
+        if (chunkNo == null || chunkNo < 1) {
+            throw new FileException("分片序号非法");
+        }
+        if (md5 == null || !md5.matches("^[0-9a-fA-F]{32}$")) {
+            throw new FileException("文件md5格式非法");
+        }
         FileUploadProgress fileUploadProgress = fileUploadProgressDao.queryOne(new Criteria().where(FileUploadProgress::getFileMd5, md5));
         if (fileUploadProgress == null) {
             throw new FileException("文件上传进度未初始化");
         }
-        if (!checkChunk(md5, chunkNo, chunk.getSize())) {
+        final long fileSize = fileUploadProgress.getFileSize();
+        final long chunkSize = chunk.getSize();
+        if (chunkSize < 0 || (fileSize > 0 && chunkSize == 0)) {
+            throw new FileException("分片大小非法");
+        }
+        if (!checkChunk(md5, chunkNo, chunkSize)) {
             FileChunk fileChunk = new FileChunk();
             fileChunk.setChunkNo(chunkNo);
             fileChunk.setChunkName(md5);
-            fileChunk.setChunkBlob(chunk.getBytes());
-            fileChunk.setChunkSize(chunk.getSize());
+            fileChunk.setChunkSize(chunkSize);
             fileChunk.setId(IdUtil.fastSimpleUUID());
             fileChunkDao.uploadFile(fileChunk, chunk);
-            Long fileSize = fileUploadProgress.getFileSize();
             Long finishSize = fileUploadProgress.getFinishSize();
-            if (finishSize + chunk.getSize() == fileSize) {
+            if (finishSize + chunkSize == fileSize) {
                 //上传完成
                 fileUploadProgress.setFinishSize(fileSize);
                 fileUploadProgressDao.update(fileUploadProgress);
@@ -120,9 +129,12 @@ public class FileServiceImpl implements FileService {
                 fileInfo.setUploadTime(new Date());
                 fileInfoDao.save(fileInfo);
                 return fileInfoId;
-            } else if (finishSize + chunk.getSize() < fileSize) {
-                fileUploadProgress.setFinishSize(fileUploadProgress.getFinishSize() + chunk.getSize());
+            } else if (finishSize + chunkSize < fileSize) {
+                fileUploadProgress.setFinishSize(finishSize + chunkSize);
                 fileUploadProgressDao.update(fileUploadProgress);
+            } else {
+                // finishSize + chunkSize > fileSize:拒绝并回滚(方法带事务)
+                throw new FileException("分片超出文件大小");
             }
         }
         return "-1";

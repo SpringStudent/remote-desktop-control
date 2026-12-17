@@ -3,7 +3,6 @@ package io.github.springstudent.dekstop.common.command;
 import io.netty.buffer.ByteBuf;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 
 
 /**
@@ -30,7 +29,7 @@ public class CmdChangePwd extends Cmd {
 
     @Override
     public int getWireSize() {
-        return 4 + password.length();
+        return utf8Length(password);
     }
 
     @Override
@@ -40,13 +39,10 @@ public class CmdChangePwd extends Cmd {
 
     @Override
     public void encode(ByteBuf out) throws IOException {
-        out.writeInt(password.length());
-        out.writeCharSequence(password, StandardCharsets.UTF_8);
+        writeUtf8(out, password);
     }
 
-    public static CmdChangePwd decode(ByteBuf in) {
-        int passwordLength = in.readInt();
-        String password = in.readCharSequence(passwordLength, StandardCharsets.UTF_8).toString();
-        return new CmdChangePwd(password);
+    public static CmdChangePwd decode(ByteBuf in) throws IOException {
+        return new CmdChangePwd(readUtf8(in));
     }
 }

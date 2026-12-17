@@ -4,6 +4,8 @@ package io.github.springstudent.dekstop.client.bean;
 import io.github.springstudent.dekstop.common.bean.MemByteBuffer;
 
 import java.util.Arrays;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.zip.Adler32;
 
 public class CaptureTile {
@@ -11,15 +13,23 @@ public class CaptureTile {
 
 	private final long checksum;
 
-	private final Position position;
+	private final int x;
+
+	private final int y;
 
 	private final int width;
 
 	private final int height;
 
-	private final MemByteBuffer capture;
+	/**
+	 * 瓦片像素数据(不可变快照:构造后不再修改)。直接用 byte[] + size 存储,
+	 * 避免每个瓦片额外分配 Position / MemByteBuffer 包装对象。
+	 */
+	private final byte[] capture;
 
-	private final byte singleLevel;
+	private final int captureSize;
+
+	private final int singleLevel;
 
 	/**
 	 * Created from a cache - testing purpose - I've to identify that kind of
@@ -31,21 +41,29 @@ public class CaptureTile {
 
 	private CaptureTile() {
 		this.checksum = -1;
-		this.position = new Position(-1, -1);
+		this.x = -1;
+		this.y = -1;
 		this.width = -1;
 		this.height = -1;
 		this.capture = null;
+		this.captureSize = 0;
 		this.singleLevel = -1;
 		this.fromCache = false;
 	}
 
 	public CaptureTile(long checksum, Position position, int width, int height, byte[] capture) {
+		this(checksum, position.getX(), position.getY(), width, height, capture);
+	}
+
+	public CaptureTile(long checksum, int x, int y, int width, int height, byte[] capture) {
 		this.checksum = checksum;
-		this.position = position;
+		this.x = x;
+		this.y = y;
 		this.width = width;
 		this.height = height;
-		this.capture = new MemByteBuffer(capture);
-		this.singleLevel = computeSingleLevel(capture);
+		this.capture = capture;
+		this.captureSize = capture == null ? 0 : capture.length;
+		this.singleLevel = computeSingleLevel(this.capture, this.captureSize);
 		this.fromCache = false;
 	}
 
@@ -53,11 +71,15 @@ public class CaptureTile {
 	 * Assisted to assistant : result of network data decompression.
 	 */
 	public CaptureTile(XYWH xywh, MemByteBuffer capture) {
-		this.checksum = computeChecksum(capture.rawBuffer(), 0, capture.size()); // cache usage (!)
-		this.position = new Position(xywh.x, xywh.y);
+		final byte[] bytes = capture.rawBuffer();
+		final int size = capture.size();
+		this.checksum = computeChecksum(bytes, 0, size); // cache usage (!)
+		this.x = xywh.x;
+		this.y = xywh.y;
 		this.width = xywh.w;
 		this.height = xywh.h;
-		this.capture = capture;
+		this.capture = bytes;
+		this.captureSize = size;
 		this.singleLevel = -1;
 		this.fromCache = false;
 	}
@@ -70,13 +92,15 @@ public class CaptureTile {
 	 */
 	public CaptureTile(XYWH xywh, byte singleLevel, boolean color) {
 		this.checksum = -1;
-		this.position = new Position(xywh.x, xywh.y);
+		this.x = xywh.x;
+		this.y = xywh.y;
 		this.width = xywh.w;
 		this.height = xywh.h;
 		final byte[] data = new byte[width * height * (color ? 4 : 1)];
 		Arrays.fill(data, singleLevel);
-		this.capture = new MemByteBuffer(data);
-		this.singleLevel = singleLevel;
+		this.capture = data;
+		this.captureSize = data.length;
+		this.singleLevel = singleLevel & 0xFF;
 		this.fromCache = false;
 	}
 
@@ -85,11 +109,17 @@ public class CaptureTile {
 	 */
 	public CaptureTile(XYWH xywh, CaptureTile cached, boolean color) {
 		this.checksum = -1;
-		this.position = new Position(xywh.x, xywh.y);
+		this.x = xywh.x;
+		this.y = xywh.y;
 		this.width = xywh.w;
 		this.height = xywh.h;
-		this.capture = (cached == MISSING) ? new MemByteBuffer(new byte[width * height * (color ? 4 : 1)]) // black image (!)
-				: cached.getCapture(); // sharing it (!)
+		if (cached == MISSING || cached.capture == null) {
+			this.capture = new byte[width * height * (color ? 4 : 1)]; // black image (!)
+			this.captureSize = this.capture.length;
+		} else {
+			this.capture = cached.capture; // sharing immutable tile bytes
+			this.captureSize = cached.captureSize;
+		}
 		this.singleLevel = -1;
 		this.fromCache = true;
 	}
@@ -109,11 +139,11 @@ public class CaptureTile {
 	}
 
 	public int getX() {
-		return position.getX();
+		return x;
 	}
 
 	public int getY() {
-		return position.getY();
+		return y;
 	}
 
 	public int getWidth() {
@@ -124,8 +154,25 @@ public class CaptureTile {
 		return height;
 	}
 
+	/**
+	 * 兼容旧调用:返回共享底层数组的只读视图包装,不拷贝数据。
+	 */
 	public MemByteBuffer getCapture() {
+		return capture == null ? null : new MemByteBuffer(capture, captureSize);
+	}
+
+	/**
+	 * 底层像素数组(只读,有效长度见 {@link #getCaptureSize()})。
+	 */
+	public byte[] getCaptureBytes() {
 		return capture;
+	}
+
+	/**
+	 * 像素数组有效字节数。
+	 */
+	public int getCaptureSize() {
+		return captureSize;
 	}
 
 	/**
@@ -139,14 +186,18 @@ public class CaptureTile {
 		return fromCache;
 	}
 
-	private static byte computeSingleLevel(byte[] capture) {
+	private static int computeSingleLevel(byte[] capture, int size) {
+		if (capture == null || size <= 0) {
+			return -1;
+		}
 		final byte level = capture[0];
-		for (int idx = 1; idx < capture.length; idx++) {
+		for (int idx = 1; idx < size; idx++) {
 			if (capture[idx] != level) {
 				return -1; // multi-level
 			}
 		}
-		return level;
+		// 返回 0..255 的无符号值,避免 0xFF 变成 -1 与"非单级"哨兵冲突。
+		return level & 0xFF;
 	}
 
 	// =================================================================================================================
@@ -168,61 +219,82 @@ public class CaptureTile {
 			this.h = h;
 		}
 
+		public int getX() {
+			return x;
+		}
+
+		public int getY() {
+			return y;
+		}
+
+		public int getWidth() {
+			return w;
+		}
+
+		public int getHeight() {
+			return h;
+		}
+
 		public boolean equals(int x, int y, int w, int h) {
 			return x == this.x && y == this.y && w == this.w && h == this.h;
 		}
 	}
 
-	private static class XYWH_Configuration {
+	private static final class XYWHKey {
 		final int captureWidth;
 		final int captureHeight;
 		final int tileWidth;
 		final int tileHeight;
 
-		XYWH_Configuration(int captureWidth, int captureHeight, int tileWidth, int tileHeight) {
+		XYWHKey(int captureWidth, int captureHeight, int tileWidth, int tileHeight) {
 			this.captureWidth = captureWidth;
 			this.captureHeight = captureHeight;
 			this.tileWidth = tileWidth;
 			this.tileHeight = tileHeight;
 		}
 
-		boolean equals(int captureWidth, int captureHeight, int tileWidth, int tileHeight) {
-			return captureHeight == this.captureHeight && captureWidth == this.captureWidth && tileWidth == this.tileWidth && tileHeight == this.tileHeight;
+		@Override
+		public boolean equals(Object o) {
+			if (this == o) {
+				return true;
+			}
+			if (!(o instanceof XYWHKey)) {
+				return false;
+			}
+			final XYWHKey other = (XYWHKey) o;
+			return captureWidth == other.captureWidth && captureHeight == other.captureHeight
+					&& tileWidth == other.tileWidth && tileHeight == other.tileHeight;
+		}
+
+		@Override
+		public int hashCode() {
+			int result = captureWidth;
+			result = 31 * result + captureHeight;
+			result = 31 * result + tileWidth;
+			result = 31 * result + tileHeight;
+			return result;
 		}
 	}
-
-	private static class XYWH_Cache {
-		final XYWH_Configuration configuration;
-
-		final XYWH[] xywh;
-
-		XYWH_Cache(XYWH_Configuration configuration, XYWH[] xywh) {
-			this.configuration = configuration;
-			this.xywh = xywh;
-		}
-	}
-
-	private static XYWH_Cache cachedXYWH;
 
 	/**
-	 * The cache might change in case the assistant is re-configuring the
-	 * assisted capture configuration (capture width/height and/or tile
-	 * width/height); currently not possible.
-	 * <p/>
-	 * Remember that the last tile (either along the X axis or the Z axis might
-	 * not be tile width/height) due to rounding error; e.g., 1920 / 32 = 60 --
-	 * 1200 / 32 = 37.5
+	 * 按 (captureWidth, captureHeight, tileWidth, tileHeight) 分别缓存不可变的瓦片坐标表。
+	 * 编码端与解码端可能同时使用不同分辨率,原单一静态缓存会互相覆盖并每帧重建/复制整个数组;
+	 * 这里返回共享数组,调用方只读不得修改。
 	 */
+	private static final ConcurrentMap<XYWHKey, XYWH[]> XYWH_CACHE = new ConcurrentHashMap<>();
+
 	public static XYWH[] getXYWH(int captureWidth, int captureHeight, int tileWidth, int tileHeight) {
-		synchronized (CaptureTile.class) {
-			if (cachedXYWH == null || !cachedXYWH.configuration.equals(captureWidth, captureHeight, tileWidth, tileHeight)) {
-				cachedXYWH = computeXYWH(captureWidth, captureHeight, tileWidth, tileHeight);
-			}
-			return cachedXYWH.xywh.clone();
+		final XYWHKey key = new XYWHKey(captureWidth, captureHeight, tileWidth, tileHeight);
+		XYWH[] xywh = XYWH_CACHE.get(key);
+		if (xywh == null) {
+			final XYWH[] computed = computeXYWH(captureWidth, captureHeight, tileWidth, tileHeight);
+			final XYWH[] existing = XYWH_CACHE.putIfAbsent(key, computed);
+			xywh = existing != null ? existing : computed;
 		}
+		return xywh;
 	}
 
-	private static XYWH_Cache computeXYWH(int captureWidth, int captureHeight, int tileWidth, int tileHeight) {
+	private static XYWH[] computeXYWH(int captureWidth, int captureHeight, int tileWidth, int tileHeight) {
 		final int x = (captureWidth + tileWidth - 1) / tileWidth;
 		final int y = (captureHeight + tileHeight - 1) / tileHeight;
 		final XYWH[] xywh = new XYWH[x * y];
@@ -234,6 +306,6 @@ public class CaptureTile {
 				xywh[tileId++] = new XYWH(tx, ty, tw, th);
 			}
 		}
-        return new XYWH_Cache(new XYWH_Configuration(captureWidth, captureHeight, tileWidth, tileHeight), xywh);
+		return xywh;
 	}
 }

@@ -26,6 +26,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Stream;
 
 import static io.github.springstudent.dekstop.client.utils.ImageUtilities.getOrCreateIcon;
@@ -94,6 +95,13 @@ public class RemoteController extends RemoteControll implements DeCompressorEngi
 
     private final Object mouseMoveLock = new Object();
 
+    /**
+     * 解压失败时请求全量复位帧的最小间隔,避免坏帧洪泛导致反复重配。
+     */
+    private static final long RESYNC_REQUEST_INTERVAL_MS = 500;
+
+    private final AtomicLong lastResyncRequestTime = new AtomicLong(0);
+
     private int pendingMouseX;
     private int pendingMouseY;
     private boolean mouseMovePending;
@@ -125,6 +133,7 @@ public class RemoteController extends RemoteControll implements DeCompressorEngi
         synchronized (mouseMoveLock) {
             mouseMovePending = false;
         }
+        deCompressorEngine.stop();
         p2pManager.shutdown();
         setP2PChannel(null);
         super.stop();
@@ -138,6 +147,8 @@ public class RemoteController extends RemoteControll implements DeCompressorEngi
             prevWidth = -1;
             prevHeight = -1;
         }
+        deCompressorEngine.start(8);
+        lastResyncRequestTime.set(0);
     }
 
     public void openSession(String deviceCode, String password) {
@@ -231,21 +242,47 @@ public class RemoteController extends RemoteControll implements DeCompressorEngi
     }
 
     @Override
+    public void onDeCompressError(Throwable error) {
+        // 差分帧解码失败会丢失脏瓦片:请求被控端用当前采集配置重新配置,从而发送全量复位帧。
+        final Channel channel = getChannel();
+        if (channel == null || !channel.isActive()) {
+            return;
+        }
+        final long now = System.currentTimeMillis();
+        final long last = lastResyncRequestTime.get();
+        if (now - last < RESYNC_REQUEST_INTERVAL_MS || !lastResyncRequestTime.compareAndSet(last, now)) {
+            return;
+        }
+        Log.warn("解压失败,请求被控端发送全量复位帧", error);
+        sendCaptureConfiguration(captureEngineConfiguration);
+    }
+
+    @Override
     public void onDeCompressed(Capture capture, int cacheHits, double compressionRatio) {
         RemoteScreen remoteScreen = RemoteClient.getRemoteClient().getRemoteScreen();
+        final RemoteScreen.CanvasPannel panel = remoteScreen.getScreenPannel();
         final AbstractMap.SimpleEntry<BufferedImage, byte[]> image;
+        final int frameWidth;
+        final int frameHeight;
+        // prevBuffer 会被下一帧原地修改,而返回的 BufferedImage 直接包裹该数组:
+        // 与 EDT 绘制共用 panel 锁,避免解压线程写数组的同时 EDT 正在绘制同一缓冲区。
         synchronized (prevBufferLOCK) {
-            image = capture.createBufferedImage(prevBuffer, prevWidth, prevHeight);
-            prevBuffer = image.getValue();
-            prevWidth = image.getKey().getWidth();
-            prevHeight = image.getKey().getHeight();
+            synchronized (panel) {
+                image = capture.createBufferedImage(prevBuffer, prevWidth, prevHeight);
+                prevBuffer = image.getValue();
+                prevWidth = image.getKey().getWidth();
+                prevHeight = image.getKey().getHeight();
+            }
+            frameWidth = prevWidth;
+            frameHeight = prevHeight;
         }
         if (remoteScreen.getFitToScreenActivated() && remoteScreen.getCanvas() == null) {
-            Log.debug(format("ComputeScaleFactors for w: %s h: %s", prevWidth, prevHeight));
-            remoteScreen.computeScaleFactors(prevWidth, prevHeight, remoteScreen.getKeepAspectRatioActivated());
+            Log.debug(format("ComputeScaleFactors for w: %s h: %s", frameWidth, frameHeight));
+            // 内部会切到 EDT 且合并重复请求,避免在解压线程操作 Swing 组件
+            remoteScreen.requestComputeScaleFactors(frameWidth, frameHeight, remoteScreen.getKeepAspectRatioActivated());
         }
         // 缩放交给绘制阶段(CanvasPannel.paintComponent),这里不再每帧生成缩放临时图
-        remoteScreen.getScreenPannel().onCaptureUpdated(image.getKey());
+        panel.onCaptureUpdated(image.getKey());
         receivedTileCounter.add(capture.getDirtyTileCount(), cacheHits);
         skippedTileCounter.add(capture.getSkipped());
         mergedTileCounter.add(capture.getMerged());

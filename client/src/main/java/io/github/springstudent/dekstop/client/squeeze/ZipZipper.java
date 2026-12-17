@@ -15,11 +15,13 @@ public class ZipZipper implements Zipper {
 
 	@Override
     public MemByteBuffer zip(MemByteBuffer unzipped) throws IOException {
-		final MemByteBuffer zipped = new MemByteBuffer();
-		final OutputStream zip = createZipOutputStream(zipped);
-		zip.write(unzipped.getInternal(), 0, unzipped.size());
-		zip.flush();
-		zip.close();
+		// 按未压缩输入大小预估 ZIP 输出(条目头/尾 + deflate 轻微膨胀余量)
+		final int estimated = unzipped.size() + (unzipped.size() >> 4) + 128;
+		final MemByteBuffer zipped = new MemByteBuffer(Math.max(64, estimated));
+		try (OutputStream zip = createZipOutputStream(zipped)) {
+			zip.write(unzipped.rawBuffer(), 0, unzipped.size());
+			zip.flush();
+		}
 		return zipped;
 	}
 
@@ -32,19 +34,19 @@ public class ZipZipper implements Zipper {
 	@Override
     public MemByteBuffer unzip(MemByteBuffer zipped) throws IOException {
 		try (final MemByteBuffer unzipped = new MemByteBuffer()) {
-			final InputStream unzip = createZipInputStream(zipped);
-			final byte[] buffer = new byte[4096];
-			int count;
-			while ((count = unzip.read(buffer)) > 0) {
-				unzipped.write(buffer, 0, count);
+			try (InputStream unzip = createZipInputStream(zipped)) {
+				final byte[] buffer = new byte[4096];
+				int count;
+				while ((count = unzip.read(buffer)) > 0) {
+					unzipped.write(buffer, 0, count);
+				}
 			}
-			unzip.close();
 			return unzipped;
 		}
 	}
 
 	private static InputStream createZipInputStream(MemByteBuffer zipped) throws IOException {
-		final ZipInputStream unzip = new ZipInputStream(new ByteArrayInputStream(zipped.getInternal(), 0, zipped.size()));
+		final ZipInputStream unzip = new ZipInputStream(new ByteArrayInputStream(zipped.rawBuffer(), 0, zipped.size()));
 		unzip.getNextEntry();
 		return unzip;
 	}

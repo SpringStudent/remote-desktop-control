@@ -3,7 +3,6 @@ package io.github.springstudent.dekstop.common.command;
 import io.netty.buffer.ByteBuf;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 
 /**
  * @author ZhouNing
@@ -39,9 +38,8 @@ public class CmdReqCliInfo extends Cmd {
 
     @Override
     public int getWireSize() {
-        return 8 + osName.getBytes(StandardCharsets.UTF_8).length
-                + 8 + deviceCode.getBytes(StandardCharsets.UTF_8).length
-                + 8 + password.getBytes(StandardCharsets.UTF_8).length;
+        // screenNum(4) + 3 个 [int 长度(4) + UTF-8 字节内容]
+        return 4 + utf8Length(osName) + utf8Length(deviceCode) + utf8Length(password);
     }
 
     public int getScreenNum() {
@@ -68,31 +66,16 @@ public class CmdReqCliInfo extends Cmd {
     @Override
     public void encode(ByteBuf out) throws IOException {
         out.writeInt(screenNum);
-        byte[] osNameBytes = osName.getBytes(StandardCharsets.UTF_8);
-        out.writeInt(osNameBytes.length);
-        out.writeBytes(osNameBytes);
-        byte[] deviceCodeBytes = deviceCode.getBytes(StandardCharsets.UTF_8);
-        out.writeInt(deviceCodeBytes.length);
-        out.writeBytes(deviceCodeBytes);
-        byte[] passwordBytes = password.getBytes(StandardCharsets.UTF_8);
-        out.writeInt(passwordBytes.length);
-        out.writeBytes(passwordBytes);
+        writeUtf8(out, osName);
+        writeUtf8(out, deviceCode);
+        writeUtf8(out, password);
     }
 
-    public static CmdReqCliInfo decode(ByteBuf in) {
+    public static CmdReqCliInfo decode(ByteBuf in) throws IOException {
         int screenNum = in.readInt();
-        int osNameLength = in.readInt();
-        byte[] osNameBytes = new byte[osNameLength];
-        in.readBytes(osNameBytes);
-        String osName = new String(osNameBytes, StandardCharsets.UTF_8);
-        int deviceCodeLength = in.readInt();
-        byte[] deviceCodeBytes = new byte[deviceCodeLength];
-        in.readBytes(deviceCodeBytes);
-        String deviceCode = new String(deviceCodeBytes, StandardCharsets.UTF_8);
-        int passwordLength = in.readInt();
-        byte[] passwordBytes = new byte[passwordLength];
-        in.readBytes(passwordBytes);
-        String password = new String(passwordBytes, StandardCharsets.UTF_8);
+        String osName = readUtf8(in);
+        String deviceCode = readUtf8(in);
+        String password = readUtf8(in);
         return new CmdReqCliInfo(screenNum, osName, deviceCode, password);
     }
 }

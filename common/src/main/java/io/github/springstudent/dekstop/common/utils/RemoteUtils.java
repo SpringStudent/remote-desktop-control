@@ -91,37 +91,44 @@ public class RemoteUtils {
             fileInfo.setFileUuid(uploadResult);
             return fileInfo;
         }
-        //2.快速上传失败，进行文件切片分片上传
+        //2.快速上传失败，进行文件切片分片上传 (空文件也按 1 个 0 字节分片上传,否则永远无法完成)
         String fileUuid = "-1";
-        final long numberOfChunk = fileSize % CHUNK_SIZE == 0 ? fileSize / CHUNK_SIZE : (fileSize / CHUNK_SIZE) + 1;
-        for (int i = 0; i < numberOfChunk; i++) {
-            long start = i * CHUNK_SIZE;
-            long end = start + CHUNK_SIZE;
-            if (end > fileSize) {
-                end = fileSize;
-            }
-            File chunkFile = chunkFile(file.toPath(), start, end, fileTmpPath + File.separator + fileName);
-            try {
-                paramMap.clear();
-                paramMap.put("md5", fileMd5);
-                paramMap.put("chunkNo", i + 1);
-                paramMap.put("chunkSize", FileUtil.size(chunkFile));
-                boolean checkChunkResult = parseObj(HttpRequest.get(reqUrl + CHECK_CHUNK_REQUEST).form(paramMap).timeout(reqTimeout).execute().body()).getBool("result");
-                //3.分片未被上传,执行上传分片逻辑
-                if (!checkChunkResult) {
-                    paramMap.put("file", chunkFile);
-                    paramMap.put("fileName", FileUtil.getName(chunkFile));
-                    String uploadChunkResult = parseObj(HttpRequest.post(reqUrl + UPLOAD_CHUNK_REQUEST).form(paramMap).timeout(reqTimeout).execute().body()).getStr("result");
-                    if (!uploadChunkResult.equals("-1")) {
-                        fileUuid = uploadChunkResult;
-                        break;
-                    }
+        final long numberOfChunk = fileSize == 0 ? 1
+                : (fileSize % CHUNK_SIZE == 0 ? fileSize / CHUNK_SIZE : (fileSize / CHUNK_SIZE) + 1);
+        // 每次上传使用独立临时目录,避免同名文件并发上传时 CREATE_NEW 冲突/互相删除,
+        // 同时保持分片文件名的基本名与原文件名一致(服务端用 fileName 记录最终文件名)。
+        final File chunkDir = new File(fileTmpPath, java.util.UUID.randomUUID().toString());
+        FileUtil.mkdir(chunkDir);
+        try {
+            for (long i = 0; i < numberOfChunk; i++) {
+                long start = i * (long) CHUNK_SIZE;
+                long end = start + CHUNK_SIZE;
+                if (end > fileSize) {
+                    end = fileSize;
                 }
-            } catch (Exception e) {
-                throw e;
-            } finally {
-                FileUtil.del(chunkFile);
+                File chunkFile = chunkFile(file.toPath(), start, end, new File(chunkDir, fileName).getPath());
+                try {
+                    paramMap.clear();
+                    paramMap.put("md5", fileMd5);
+                    paramMap.put("chunkNo", i + 1);
+                    paramMap.put("chunkSize", FileUtil.size(chunkFile));
+                    boolean checkChunkResult = parseObj(HttpRequest.get(reqUrl + CHECK_CHUNK_REQUEST).form(paramMap).timeout(reqTimeout).execute().body()).getBool("result");
+                    //3.分片未被上传,执行上传分片逻辑
+                    if (!checkChunkResult) {
+                        paramMap.put("file", chunkFile);
+                        paramMap.put("fileName", FileUtil.getName(chunkFile));
+                        String uploadChunkResult = parseObj(HttpRequest.post(reqUrl + UPLOAD_CHUNK_REQUEST).form(paramMap).timeout(reqTimeout).execute().body()).getStr("result");
+                        if (!uploadChunkResult.equals("-1")) {
+                            fileUuid = uploadChunkResult;
+                            break;
+                        }
+                    }
+                } finally {
+                    FileUtil.del(chunkFile);
+                }
             }
+        } finally {
+            FileUtil.del(chunkDir);
         }
         if (fileUuid.equals("-1")) {
             throw new IllegalStateException("上传文件失败");
@@ -157,8 +164,20 @@ public class RemoteUtils {
         Path chunkFile = Paths.get(chunk);
         try (FileChannel fileChannel = FileChannel.open(file, EnumSet.of(StandardOpenOption.READ))) {
             try (FileChannel chunkFileChannel = FileChannel.open(chunkFile, EnumSet.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-                // 返回写入的数据长度
-                fileChannel.transferTo(start, end - start, chunkFileChannel);
+                // FileChannel.transferTo 可能只传输部分字节,必须循环直到写完本次分片
+                long position = start;
+                long remaining = end - start;
+                while (remaining > 0) {
+                    long written = fileChannel.transferTo(position, remaining, chunkFileChannel);
+                    if (written <= 0) {
+                        break;
+                    }
+                    position += written;
+                    remaining -= written;
+                }
+                if (remaining > 0) {
+                    throw new IOException("分片写入不完整:" + chunk + ",remain=" + remaining);
+                }
                 return chunkFile.toFile();
             }
         }

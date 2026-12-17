@@ -3,7 +3,6 @@ package io.github.springstudent.dekstop.common.command;
 import io.netty.buffer.ByteBuf;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 
 /**
  * @author ZhouNing
@@ -55,34 +54,26 @@ public class CmdReqCapture extends Cmd {
 
     @Override
     public int getWireSize() {
-        return deviceCode.length() + 4 + 1 + (password != null ? password.length() : 0) + 4;
+        return utf8Length(deviceCode) + 1 + utf8Length(password);
     }
 
     @Override
     public String toString() {
-        return String.format("CmdReqCapture={deviceCode:%s,captureOp:%s,deviceCode:%s}", deviceCode, caputureOp, password);
+        return String.format("CmdReqCapture={deviceCode:%s,captureOp:%s,password:%s}", deviceCode, caputureOp,
+                password == null ? "" : "******");
     }
 
     @Override
     public void encode(ByteBuf out) throws IOException {
-        out.writeInt(deviceCode.length());
-        out.writeCharSequence(deviceCode, StandardCharsets.UTF_8);
+        writeUtf8(out, deviceCode);
         out.writeByte(caputureOp);
-        out.writeInt(password != null ? password.length() : 0);
-        if (password != null) {
-            out.writeCharSequence(password, StandardCharsets.UTF_8);
-        }
+        writeUtf8(out, password);
     }
 
-    public static CmdReqCapture decode(ByteBuf in) {
-        int deviceCodeLength = in.readInt();
-        String deviceCode = in.readCharSequence(deviceCodeLength, StandardCharsets.UTF_8).toString();
+    public static CmdReqCapture decode(ByteBuf in) throws IOException {
+        String deviceCode = readUtf8(in);
         byte caputureOp = in.readByte();
-        int passwordLength = in.readInt();
-        String password = null;
-        if (passwordLength > 0) {
-            password = in.readCharSequence(passwordLength, StandardCharsets.UTF_8).toString();
-        }
-        return new CmdReqCapture(deviceCode, caputureOp, password);
+        String password = readUtf8(in);
+        return new CmdReqCapture(deviceCode, caputureOp, password.isEmpty() ? null : password);
     }
 }

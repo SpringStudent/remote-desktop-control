@@ -1,18 +1,42 @@
 package io.github.springstudent.dekstop.client.bean;
 
 
-import io.github.springstudent.dekstop.common.bean.MemByteBuffer;
 import io.github.springstudent.dekstop.common.log.Log;
 import java.awt.*;
 import java.awt.color.ColorSpace;
 import java.awt.image.*;
 import java.util.AbstractMap;
-import java.util.Objects;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import static java.util.Arrays.stream;
-
 public class Capture {
+	/**
+	 * 脏瓦片数超过该阈值才使用固定工作线程池并行拷贝;少量瓦片直接串行,
+	 * 避免并行任务拆分/唤醒开销大于拷贝本身。
+	 */
+	private static final int PARALLEL_TILE_THRESHOLD = 64;
+
+	private static final int RENDER_THREADS = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() - 1));
+
+	private static final AtomicInteger RENDER_THREAD_ID = new AtomicInteger();
+
+	/**
+	 * 渲染拷贝专用固定线程池(daemon),不再使用 ForkJoinPool.commonPool,
+	 * 避免并行流调度开销以及与解压/剪贴板等公共池任务竞争。
+	 */
+	private static final ExecutorService RENDER_EXECUTOR = RENDER_THREADS > 1
+			? Executors.newFixedThreadPool(RENDER_THREADS, r -> {
+				final Thread t = new Thread(r, "CaptureRender-" + RENDER_THREAD_ID.incrementAndGet());
+				t.setDaemon(true);
+				return t;
+			})
+			: null;
+
 	private final int id;
 
 	/**
@@ -31,9 +55,13 @@ public class Capture {
 	 */
 	private final AtomicInteger merged;
 
-	private final Dimension captureDimension;
+	private final int captureWidth;
 
-	private final Dimension tileDimension;
+	private final int captureHeight;
+
+	private final int tileWidth;
+
+	private final int tileHeight;
 
 	/**
 	 * 本帧是彩色(4 字节/像素)还是灰阶(1 字节/像素)。由被控端随帧头一起下发,
@@ -42,6 +70,10 @@ public class Capture {
 	 */
 	private final boolean color;
 
+	/**
+	 * 所有权归本 Capture:构造后数组本身不再被外部复用或修改,合并时也只在本类内部修改。
+	 * 这样构造帧时无需 clone,读取方也无需每次 getDirtyTiles() 再 clone。
+	 */
 	private final CaptureTile[] dirty;
 
 	public Capture(int captureId, boolean reset, int skipped, int merged, Dimension captureDimension, Dimension tileDimension, CaptureTile[] dirty, boolean color) {
@@ -49,10 +81,12 @@ public class Capture {
 		this.reset = reset;
 		this.skipped = new AtomicInteger(skipped);
 		this.merged = new AtomicInteger(merged);
-		this.captureDimension = new Dimension(captureDimension);
-		this.tileDimension = new Dimension(tileDimension);
+		this.captureWidth = captureDimension.width;
+		this.captureHeight = captureDimension.height;
+		this.tileWidth = tileDimension.width;
+		this.tileHeight = tileDimension.height;
 		this.color = color;
-		this.dirty = dirty.clone();
+		this.dirty = dirty;
 	}
 
 	public boolean isColor() {
@@ -86,47 +120,49 @@ public class Capture {
 		return computeInitialByteCount() / (double) compressed;
 	}
 
-	/**
-	 * Based on the gray level data (not the RGB capture).
-	 * <p/>
-	 * That's the actual payload size of a capture to paint it on the screen -
-	 * that's the only amount of data I would need to send to the assistant over
-	 * the network. But I've to send some extra-info for the location, size,
-	 * etc... as well as some un-marshalling extra-stuff (e.g., len). Then, I'm
-	 * going to encode and compress all that data and I want to compute on the
-	 * assistant side the actual compression ratio compared to that initial
-	 * amount of byte.
-	 * <p/>
-	 * Note that the actual number of gray levels does not change that original
-	 * amount as I want to see the impact on the compression of using a smaller
-	 * number of gray levels.
-	 */
 	private int computeInitialByteCount() {
-		return stream(dirty).filter(Objects::nonNull).mapToInt(tile -> tile.getCapture().size()).sum();
+		int bytes = 0;
+		for (int idx = 0; idx < dirty.length; idx++) {
+			final CaptureTile tile = dirty[idx];
+			if (tile != null) {
+				bytes += tile.getCaptureSize();
+			}
+		}
+		return bytes;
 	}
 
 	public int getWidth() {
-		return captureDimension.width;
+		return captureWidth;
 	}
 
 	public int getHeight() {
-		return captureDimension.height;
+		return captureHeight;
 	}
 
 	public int getTWidth() {
-		return tileDimension.width;
+		return tileWidth;
 	}
 
 	public int getTHeight() {
-		return tileDimension.height;
+		return tileHeight;
 	}
 
 	public int getDirtyTileCount() {
-		return (int) stream(dirty).filter(Objects::nonNull).count();
+		int count = 0;
+		for (int idx = 0; idx < dirty.length; idx++) {
+			if (dirty[idx] != null) {
+				++count;
+			}
+		}
+		return count;
 	}
 
+	/**
+	 * 返回内部只读数组(不拷贝)。调用方不得修改数组内容或长度;
+	 * 需要合并/修改只能通过 {@link #mergeDirtyTiles(Capture[])}。
+	 */
 	public CaptureTile[] getDirtyTiles() {
-		return dirty.clone();
+		return dirty;
 	}
 
 	public void mergeDirtyTiles(Capture[] olders) {
@@ -188,46 +224,143 @@ public class Capture {
 				: createBufferedMonochromeImage(prevBuffer, prevWidth, prevHeight);
 	}
 
+	private interface TileRangeTask {
+		void copy(int from, int to);
+	}
+
+	/**
+	 * 按脏瓦片数量自适应选择串行或固定线程池分片并行。
+	 */
+	private void runTileRanges(final TileRangeTask task) {
+		final int len = dirty.length;
+		final int dirtyCount = getDirtyTileCount();
+		if (RENDER_EXECUTOR == null || dirtyCount <= PARALLEL_TILE_THRESHOLD) {
+			task.copy(0, len);
+			return;
+		}
+		final int parts = Math.min(RENDER_THREADS, dirtyCount);
+		final int step = (len + parts - 1) / parts;
+		final List<Future<?>> futures = new ArrayList<>(parts - 1);
+		for (int part = 0; part < parts - 1; part++) {
+			final int from = part * step;
+			final int to = Math.min(len, from + step);
+			if (from < to) {
+				futures.add(RENDER_EXECUTOR.submit(() -> task.copy(from, to)));
+			}
+		}
+		final int lastFrom = (parts - 1) * step;
+		if (lastFrom < len) {
+			task.copy(lastFrom, len);
+		}
+		boolean interrupted = false;
+		Throwable failure = null;
+		for (Future<?> future : futures) {
+			try {
+				future.get();
+			} catch (InterruptedException e) {
+				interrupted = true;
+			} catch (ExecutionException e) {
+				if (failure == null) {
+					failure = e.getCause();
+				}
+			}
+		}
+		if (interrupted) {
+			Thread.currentThread().interrupt();
+		}
+		if (failure != null) {
+			if (failure instanceof RuntimeException) {
+				throw (RuntimeException) failure;
+			}
+			if (failure instanceof Error) {
+				throw (Error) failure;
+			}
+			throw new RuntimeException(failure);
+		}
+	}
+
+	private void copyMonochromeRange(int from, int to, byte[] buffer, int capWidth) {
+		for (int idx = from; idx < to; idx++) {
+			final CaptureTile tile = dirty[idx];
+			if (tile == null) {
+				continue;
+			}
+			final byte[] srcBytes = tile.getCaptureBytes();
+			final int srcLen = tile.getCaptureSize();
+			final int tileWidth = tile.getWidth();
+			final int tileHeight = tile.getHeight();
+			final int srcSize = tileWidth * tileHeight;
+			int destPos = tile.getY() * capWidth + tile.getX();
+			if (srcLen == srcSize) {
+				for (int srcPos = 0; srcPos + tileWidth <= srcSize; srcPos += tileWidth) {
+					System.arraycopy(srcBytes, srcPos, buffer, destPos, tileWidth);
+					destPos += capWidth;
+				}
+			} else if (srcLen >= srcSize * 4) {
+				// 防御:彩色瓦片(4 字节/像素,A R G B)落进灰阶渲染,
+				// 按亮度取 1 字节/像素,避免混入不同模式瓦片时 arraycopy 越界
+				for (int y = 0; y < tileHeight; y++) {
+					int sp = y * tileWidth * 4;
+					int dp = destPos;
+					for (int x = 0; x < tileWidth; x++) {
+						final int r = srcBytes[sp + 1] & 0xFF;
+						final int g = srcBytes[sp + 2] & 0xFF;
+						final int b = srcBytes[sp + 3] & 0xFF;
+						buffer[dp++] = (byte) ((r * 299 + g * 587 + b * 114) / 1000);
+						sp += 4;
+					}
+					destPos += capWidth;
+				}
+			}
+		}
+	}
+
+	private void copyColorRange(int from, int to, byte[] buffer, int capWidthByteSize) {
+		for (int idx = from; idx < to; idx++) {
+			final CaptureTile tile = dirty[idx];
+			if (tile == null) {
+				continue;
+			}
+			final byte[] srcBytes = tile.getCaptureBytes();
+			final int srcLen = tile.getCaptureSize();
+			final int tileWidth = tile.getWidth();
+			final int tileHeight = tile.getHeight();
+			final int tileWidthByteSize = tileWidth * 4;
+			final int srcSize = tileWidthByteSize * tileHeight;
+			int destPos = tile.getY() * capWidthByteSize + tile.getX() * 4;
+			if (srcLen >= srcSize) {
+				for (int srcPos = 0; srcPos + tileWidthByteSize <= srcSize; srcPos += tileWidthByteSize) {
+					System.arraycopy(srcBytes, srcPos, buffer, destPos, tileWidthByteSize);
+					destPos += capWidthByteSize;
+				}
+			} else if (srcLen == tileWidth * tileHeight) {
+				// 防御:灰阶瓦片(1 字节/像素)落进彩色渲染,按 4 字节/像素铺开,
+				// 避免混入不同模式瓦片时 arraycopy 越界并把整条解压线程打死
+				for (int y = 0; y < tileHeight; y++) {
+					int sp = y * tileWidth;
+					int dp = destPos;
+					for (int x = 0; x < tileWidth; x++) {
+						final byte g = srcBytes[sp++];
+						buffer[dp] = g;
+						buffer[dp + 1] = g;
+						buffer[dp + 2] = g;
+						buffer[dp + 3] = g;
+						dp += 4;
+					}
+					destPos += capWidthByteSize;
+				}
+			}
+		}
+	}
+
 	/**
 	 * Tile-rectangle buffer to screen-rectangle buffer. (monochromatic, 1 byte per pixel)
 	 */
 	private AbstractMap.SimpleEntry<BufferedImage, byte[]> createBufferedMonochromeImage(byte[] prevBuffer, int prevWidth, int prevHeight) {
-		final int capWidth = captureDimension.width;
-		final int capHeight = captureDimension.height;
+		final int capWidth = captureWidth;
+		final int capHeight = captureHeight;
 		final byte[] buffer = (prevBuffer != null && capWidth == prevWidth && capHeight == prevHeight && prevBuffer.length == capWidth * capHeight) ? prevBuffer : new byte[capWidth * capHeight];
-		stream(dirty)
-				.parallel()
-				.filter(Objects::nonNull)
-				.forEach(tile -> {
-					final MemByteBuffer src = tile.getCapture();
-					// 每个瓦片只取一次底层数组;原来放在行循环里,每行都会 Arrays.copyOf 整个瓦片
-					final byte[] srcBytes = src.rawBuffer();
-					final int tileWidth = tile.getWidth();
-					final int tileHeight = tile.getHeight();
-					final int srcSize = tileWidth * tileHeight;
-					int destPos = tile.getY() * capWidth + tile.getX();
-					if (src.size() == srcSize) {
-						for (int srcPos = 0; srcPos + tileWidth <= srcSize; srcPos += tileWidth) {
-							System.arraycopy(srcBytes, srcPos, buffer, destPos, tileWidth);
-							destPos += capWidth;
-						}
-					} else if (src.size() >= srcSize * 4) {
-						// 防御:彩色瓦片(4 字节/像素,A R G B)落进灰阶渲染,
-						// 按亮度取 1 字节/像素,避免混入不同模式瓦片时 arraycopy 越界
-						for (int y = 0; y < tileHeight; y++) {
-							int sp = y * tileWidth * 4;
-							int dp = destPos;
-							for (int x = 0; x < tileWidth; x++) {
-								final int r = srcBytes[sp + 1] & 0xFF;
-								final int g = srcBytes[sp + 2] & 0xFF;
-								final int b = srcBytes[sp + 3] & 0xFF;
-								buffer[dp++] = (byte) ((r * 299 + g * 587 + b * 114) / 1000);
-								sp += 4;
-							}
-							destPos += capWidth;
-						}
-					}
-				});
+		runTileRanges((from, to) -> copyMonochromeRange(from, to, buffer, capWidth));
 
 		final DataBufferByte dbuffer = new DataBufferByte(buffer, buffer.length);
 		final WritableRaster raster = Raster.createInterleavedRaster(dbuffer, capWidth, capHeight, capWidth, 1, new int[] { 0 }, null);
@@ -239,48 +372,14 @@ public class Capture {
 	 * Tile-rectangle buffer to screen-rectangle buffer. (color, 4 bytes per pixel)
 	 */
 	private AbstractMap.SimpleEntry<BufferedImage, byte[]> createBufferedColorImage(byte[] prevBuffer, int prevWidth, int prevHeight) {
-		final int capWidth = captureDimension.width;
-		final int capHeight = captureDimension.height;
-		final byte[] buffer = (prevBuffer != null && capWidth == prevWidth && capHeight == prevHeight && prevBuffer.length == capWidth * capHeight * 4) ? prevBuffer : new byte[capWidth * capHeight * 4];
+		final int capWidth = captureWidth;
+		final int capHeight = captureHeight;
 		final int capWidthByteSize = capWidth * 4;
-		stream(dirty)
-				.parallel()
-				.filter(Objects::nonNull)
-				.forEach(tile -> {
-					final MemByteBuffer src = tile.getCapture();
-					// 每个瓦片只取一次底层数组;原来放在行循环里,每行都会 Arrays.copyOf 整个瓦片
-					final byte[] srcBytes = src.rawBuffer();
-					final int tileWidth = tile.getWidth();
-					final int tileHeight = tile.getHeight();
-					final int tileWidthByteSize = tileWidth * 4;
-					final int srcSize = tileWidthByteSize * tileHeight;
-					int destPos = tile.getY() * capWidthByteSize + tile.getX() * 4;
-					if (src.size() >= srcSize) {
-						for (int srcPos = 0; srcPos + tileWidthByteSize <= srcSize; srcPos += tileWidthByteSize) {
-							System.arraycopy(srcBytes, srcPos, buffer, destPos, tileWidthByteSize);
-							destPos += capWidthByteSize;
-						}
-					} else if (src.size() == tileWidth * tileHeight) {
-						// 防御:灰阶瓦片(1 字节/像素)落进彩色渲染,按 4 字节/像素铺开,
-						// 避免混入不同模式瓦片时 arraycopy 越界并把整条解压线程打死
-						for (int y = 0; y < tileHeight; y++) {
-							int sp = y * tileWidth;
-							int dp = destPos;
-							for (int x = 0; x < tileWidth; x++) {
-								final byte g = srcBytes[sp++];
-								buffer[dp] = g;
-								buffer[dp + 1] = g;
-								buffer[dp + 2] = g;
-								buffer[dp + 3] = g;
-								dp += 4;
-							}
-							destPos += capWidthByteSize;
-						}
-					}
-				});
+		final byte[] buffer = (prevBuffer != null && capWidth == prevWidth && capHeight == prevHeight && prevBuffer.length == capWidth * capHeight * 4) ? prevBuffer : new byte[capWidth * capHeight * 4];
+		runTileRanges((from, to) -> copyColorRange(from, to, buffer, capWidthByteSize));
 
 		final DataBufferByte dbuffer = new DataBufferByte(buffer, buffer.length);
-		final WritableRaster raster = Raster.createInterleavedRaster(dbuffer, capWidth, capHeight, capWidthByteSize , 4, new int[] { 1, 2, 3 }, null);
+		final WritableRaster raster = Raster.createInterleavedRaster(dbuffer, capWidth, capHeight, capWidthByteSize, 4, new int[] { 1, 2, 3 }, null);
 		final ColorModel cm = new ComponentColorModel(ColorSpace.getInstance(ColorSpace.CS_sRGB), false, false, Transparency.OPAQUE, DataBuffer.TYPE_BYTE);
 		return new AbstractMap.SimpleEntry<>(new BufferedImage(cm, raster, false, null), buffer);
 	}

@@ -69,6 +69,8 @@ public class RemoteScreen extends JFrame {
 
     private final AtomicBoolean keepAspectRatioActivated = new AtomicBoolean(false);
 
+    private final AtomicBoolean scaleRequestPending = new AtomicBoolean(false);
+
     private final AtomicBoolean isImmutableWindowsSize = new AtomicBoolean(false);
 
     private final AtomicBoolean windowsKeyActivated = new AtomicBoolean(false);
@@ -221,9 +223,16 @@ public class RemoteScreen extends JFrame {
     }
 
 
-    public final void transferClipboarButton(boolean enabled) {
-        this.sendClipboardButton.setEnabled(enabled);
-        this.reqClipboardButton.setEnabled(enabled);
+    public final void transferClipboarButton(final boolean enabled) {
+        // 可能从 Netty/剪贴板 IO 线程调用;按钮在未配置 clipboardServer 时不会创建,需判空。
+        SwingUtilities.invokeLater(() -> {
+            if (sendClipboardButton != null) {
+                sendClipboardButton.setEnabled(enabled);
+            }
+            if (reqClipboardButton != null) {
+                reqClipboardButton.setEnabled(enabled);
+            }
+        });
     }
 
     protected JToggleButton createToggleButton(Action action) {
@@ -394,7 +403,15 @@ public class RemoteScreen extends JFrame {
         return screenPannel;
     }
 
-    public void launch(int screenNum) {
+    public void launch(final int screenNum) {
+        if (!SwingUtilities.isEventDispatchThread()) {
+            SwingUtilities.invokeLater(() -> launch(screenNum));
+            return;
+        }
+        if (sessionTimer != null) {
+            sessionTimer.stop();
+            sessionTimer = null;
+        }
         if (selectScreenMenu != null) {
             optionsMenu.remove(selectScreenMenu);
         }
@@ -408,24 +425,51 @@ public class RemoteScreen extends JFrame {
         });
         sessionTimer.start();
         if (EmptyUtils.isNotEmpty(RemoteClient.getRemoteClient().getClipboardServer())) {
-            sendClipboardButton.setEnabled(true);
-            reqClipboardButton.setEnabled(true);
+            if (sendClipboardButton != null) {
+                sendClipboardButton.setEnabled(true);
+            }
+            if (reqClipboardButton != null) {
+                reqClipboardButton.setEnabled(true);
+            }
         }
-        SwingUtilities.invokeLater(() -> this.setVisible(true));
+        this.setVisible(true);
     }
 
     public void close() {
+        if (!SwingUtilities.isEventDispatchThread()) {
+            SwingUtilities.invokeLater(this::close);
+            return;
+        }
         if (sessionTimer != null) {
             sessionTimer.stop();
+            sessionTimer = null;
         }
-        SwingUtilities.invokeLater(() -> {
-            this.setVisible(false);
-            this.dispose();
-        });
+        this.setVisible(false);
+        this.dispose();
     }
 
 
-    public void computeScaleFactors(int sourceWidth, int sourceHeight, boolean keepAspectRatio) {
+    /**
+     * 由解压线程请求重算缩放参数:合并短时间内重复请求,统一投递到 EDT 执行。
+     */
+    public void requestComputeScaleFactors(final int sourceWidth, final int sourceHeight, final boolean keepAspectRatio) {
+        if (!scaleRequestPending.compareAndSet(false, true)) {
+            return;
+        }
+        SwingUtilities.invokeLater(() -> {
+            try {
+                computeScaleFactors(sourceWidth, sourceHeight, keepAspectRatio);
+            } finally {
+                scaleRequestPending.set(false);
+            }
+        });
+    }
+
+    public void computeScaleFactors(final int sourceWidth, final int sourceHeight, final boolean keepAspectRatio) {
+        if (!SwingUtilities.isEventDispatchThread()) {
+            SwingUtilities.invokeLater(() -> computeScaleFactors(sourceWidth, sourceHeight, keepAspectRatio));
+            return;
+        }
         Log.debug(format("ComputeScaleFactors for w: %d h: %d", sourceWidth, sourceHeight));
         // 用视口可用区域计算画布,而不是滚动面板外框尺寸:外框含边框/滚动条,算出的画布会略大于视口,
         // 面板一旦比视口大,滚动条就会出现
@@ -560,28 +604,31 @@ public class RemoteScreen extends JFrame {
 
         @Override
         protected void paintComponent(Graphics g) {
-            super.paintComponent(g);
-            final BufferedImage image = captureImage;
-            if (image == null) {
-                return;
-            }
-            if (fitToScreenActivated.get()) {
-                // 适配模式下,面板尺寸已经同步为缩放后的画布尺寸(见 updatePanelSize),这里把画面缩放到面板自身大小。
-                // 面板必须和缩放后的显示尺寸等大;如果仍按源画面尺寸(1920x1080)设置,面板会比视口大,滚动条就会出现。
-                final int width = getWidth();
-                final int height = getHeight();
-                if (width <= 0 || height <= 0) {
+            // 与解压线程写 prevBuffer 使用同一把锁,防止绘制过程中字节数组被下一帧原地修改。
+            synchronized (this) {
+                super.paintComponent(g);
+                final BufferedImage image = captureImage;
+                if (image == null) {
                     return;
                 }
-                final Graphics2D g2 = (Graphics2D) g;
-                final Object oldInterpolation = g2.getRenderingHint(RenderingHints.KEY_INTERPOLATION);
-                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-                g2.drawImage(image, 0, 0, width, height, null);
-                if (oldInterpolation != null) {
-                    g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, oldInterpolation);
+                if (fitToScreenActivated.get()) {
+                    // 适配模式下,面板尺寸已经同步为缩放后的画布尺寸(见 updatePanelSize),这里把画面缩放到面板自身大小。
+                    // 面板必须和缩放后的显示尺寸等大;如果仍按源画面尺寸(1920x1080)设置,面板会比视口大,滚动条就会出现。
+                    final int width = getWidth();
+                    final int height = getHeight();
+                    if (width <= 0 || height <= 0) {
+                        return;
+                    }
+                    final Graphics2D g2 = (Graphics2D) g;
+                    final Object oldInterpolation = g2.getRenderingHint(RenderingHints.KEY_INTERPOLATION);
+                    g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                    g2.drawImage(image, 0, 0, width, height, null);
+                    if (oldInterpolation != null) {
+                        g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, oldInterpolation);
+                    }
+                } else {
+                    g.drawImage(image, 0, 0, this);
                 }
-            } else {
-                g.drawImage(image, 0, 0, this);
             }
         }
 

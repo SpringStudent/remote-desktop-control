@@ -3,12 +3,7 @@ package io.github.springstudent.dekstop.common.command;
 import io.netty.buffer.ByteBuf;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 
-/**
- * @author ZhouNing
- * @date 2024/12/19 19:34
- **/
 public class CmdClipboardText extends Cmd {
     private String payload;
 
@@ -26,8 +21,7 @@ public class CmdClipboardText extends Cmd {
 
     @Override
     public int getWireSize() {
-        // 修改为根据UTF-8字符集来计算字节数
-        return 8 + payload.getBytes(StandardCharsets.UTF_8).length + controlType.length();
+        return utf8Length(payload) + utf8Length(controlType);
     }
 
     @Override
@@ -45,20 +39,13 @@ public class CmdClipboardText extends Cmd {
 
     @Override
     public void encode(ByteBuf out) throws IOException {
-        byte[] payloadBytes = payload.getBytes(StandardCharsets.UTF_8);
-        out.writeInt(payloadBytes.length);
-        out.writeBytes(payloadBytes);
-        out.writeInt(controlType.length());
-        out.writeCharSequence(controlType, StandardCharsets.UTF_8);
+        writeUtf8(out, payload);
+        writeUtf8(out, controlType);
     }
 
-    public static CmdClipboardText decode(ByteBuf in) {
-        int payloadLength = in.readInt();
-        byte[] payloadBytes = new byte[payloadLength];
-        in.readBytes(payloadBytes);
-        String payload = new String(payloadBytes, StandardCharsets.UTF_8);
-        int controllTypeLength = in.readInt();
-        String controlType = in.readCharSequence(controllTypeLength, StandardCharsets.UTF_8).toString();
+    public static CmdClipboardText decode(ByteBuf in) throws IOException {
+        String payload = readUtf8(in);
+        String controlType = readUtf8(in);
         return new CmdClipboardText(payload, controlType);
     }
 }

@@ -35,9 +35,11 @@ public class ZstdZipper implements Zipper {
 
     @Override
     public MemByteBuffer zip(MemByteBuffer unzipped) throws IOException {
-        try (MemByteBuffer zipped = new MemByteBuffer()) {
+        // 按未压缩输入大小预估压缩输出,预留压缩帧头/校验开销,减少扩容拷贝
+        final int estimated = unzipped.size() + (unzipped.size() >> 4) + 128;
+        try (MemByteBuffer zipped = new MemByteBuffer(Math.max(64, estimated))) {
             try (ZstdOutputStream zstdOutputStream = new ZstdOutputStream(zipped, compressionLevel)) {
-                zstdOutputStream.write(unzipped.getInternal(), 0, unzipped.size());
+                zstdOutputStream.write(unzipped.rawBuffer(), 0, unzipped.size());
                 zstdOutputStream.flush();
                 return zipped;
             }
@@ -47,7 +49,7 @@ public class ZstdZipper implements Zipper {
     @Override
     public MemByteBuffer unzip(MemByteBuffer zipped) throws IOException {
         try (final MemByteBuffer unzipped = new MemByteBuffer()) {
-            try (ZstdInputStream zstdInputStream = new ZstdInputStream(new ByteArrayInputStream(zipped.getInternal(), 0, zipped.size()))) {
+            try (ZstdInputStream zstdInputStream = new ZstdInputStream(new ByteArrayInputStream(zipped.rawBuffer(), 0, zipped.size()))) {
                 byte[] buffer = new byte[4096];
                 int bytesRead;
                 while ((bytesRead = zstdInputStream.read(buffer)) > 0) {

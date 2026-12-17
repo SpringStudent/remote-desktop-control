@@ -46,7 +46,12 @@ public class RemoteClient extends RemoteFrame {
 
     private String clipboardServer;
 
-    private boolean connectStatus;
+    private volatile boolean connectStatus;
+
+    /**
+     * 所有连接/重连共用一个 EventLoopGroup,避免断线重连每次都泄漏一组 selector 线程。
+     */
+    private final NioEventLoopGroup eventLoopGroup = new NioEventLoopGroup();
 
     private RemoteScreen remoteScreen;
 
@@ -116,8 +121,7 @@ public class RemoteClient extends RemoteFrame {
      */
     public void connectServer() {
         final Bootstrap bootstrap = new Bootstrap();
-        NioEventLoopGroup group = new NioEventLoopGroup();
-        bootstrap.group(group).channel(NioSocketChannel.class).option(ChannelOption.TCP_NODELAY, true).option(ChannelOption.SO_KEEPALIVE, true).handler(new ChannelInitializer<SocketChannel>() {
+        bootstrap.group(eventLoopGroup).channel(NioSocketChannel.class).option(ChannelOption.TCP_NODELAY, true).option(ChannelOption.SO_KEEPALIVE, true).handler(new ChannelInitializer<SocketChannel>() {
             @Override
             protected void initChannel(SocketChannel socketChannel) throws Exception {
                 socketChannel.pipeline().addLast(new NettyDecoder());
@@ -245,9 +249,9 @@ public class RemoteClient extends RemoteFrame {
     }
 
     public CompletableFuture<RobotCaptureResponse> sendRobotCapture() {
+        final RobotCaputureReq req = new RobotCaputureReq();
         try {
             CompletableFuture<RobotCaptureResponse> future = new CompletableFuture<>();
-            RobotCaputureReq req = new RobotCaputureReq();
             robotsClient.addCaptureFuture(req.getId(), future);
             robotsClient.send(req);
             return future;

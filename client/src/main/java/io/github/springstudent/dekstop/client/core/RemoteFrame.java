@@ -371,23 +371,37 @@ public abstract class RemoteFrame extends JFrame {
 
     public abstract void closeRemoteScreen(String deviceCode);
 
-    public final void setDeviceCodeAndPassword(String deviceCode, String password) {
-        this.deviceCodeField.setText(deviceCode);
-        this.passwordField.setText(password);
-    }
-
-    public final void updateConnectionStatus(boolean connected) {
-        if (connected) {
-            titleLabel.setText("<html>远程桌面控制<span style='color:blue;'>（已就绪）</span></html>");
+    private static void runOnEdt(Runnable task) {
+        if (SwingUtilities.isEventDispatchThread()) {
+            task.run();
         } else {
-            titleLabel.setText("<html>远程桌面控制<span style='color:red;'>（连接中）</span></html>");
-            passwordField.setEditable(false);
+            SwingUtilities.invokeLater(task);
         }
     }
 
-    public final void setControlledAndCloseSessionLabelVisible(boolean flag) {
-        this.controlledLabel.setVisible(flag);
-        this.closeSessionLabel.setVisible(flag);
+    public final void setDeviceCodeAndPassword(final String deviceCode, final String password) {
+        runOnEdt(() -> {
+            this.deviceCodeField.setText(deviceCode);
+            this.passwordField.setText(password);
+        });
+    }
+
+    public final void updateConnectionStatus(final boolean connected) {
+        runOnEdt(() -> {
+            if (connected) {
+                titleLabel.setText("<html>远程桌面控制<span style='color:blue;'>（已就绪）</span></html>");
+            } else {
+                titleLabel.setText("<html>远程桌面控制<span style='color:red;'>（连接中）</span></html>");
+                passwordField.setEditable(false);
+            }
+        });
+    }
+
+    public final void setControlledAndCloseSessionLabelVisible(final boolean flag) {
+        runOnEdt(() -> {
+            this.controlledLabel.setVisible(flag);
+            this.closeSessionLabel.setVisible(flag);
+        });
     }
 
     public void showMessageDialog(Object msg, int messageType) {

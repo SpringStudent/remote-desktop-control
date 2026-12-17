@@ -3,8 +3,8 @@ package io.github.springstudent.dekstop.common.utils;
 import io.netty.channel.Channel;
 import io.netty.util.AttributeKey;
 
-import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * @author ZhouNing
@@ -50,12 +50,14 @@ public class NettyUtils {
     }
 
     public static void updateCliInfo(Channel channel, Map<String, Object> cliInfo) {
-        Map<String, Object> map = getCliInfo(channel);
-        if (map == null) {
-            map = new HashMap<>();
+        synchronized (channel) {
+            Map<String, Object> map = getCliInfo(channel);
+            if (map == null) {
+                map = new ConcurrentHashMap<>();
+            }
+            map.putAll(cliInfo);
+            channel.attr(ATTR_KEY_CLI_INFO).set(map);
         }
-        map.putAll(cliInfo);
-        channel.attr(ATTR_KEY_CLI_INFO).set(map);
     }
 
     public static Map<String, Object> getCliInfo(Channel channel) {

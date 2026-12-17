@@ -3,12 +3,7 @@ package io.github.springstudent.dekstop.common.command;
 import io.netty.buffer.ByteBuf;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 
-/**
- * @author ZhouNing
- * @date 2025/1/2 10:48
- **/
 public class CmdClipboardTransfer extends Cmd {
 
     private String deviceCode;
@@ -35,7 +30,7 @@ public class CmdClipboardTransfer extends Cmd {
 
     @Override
     public int getWireSize() {
-        return 8 + deviceCode.length() + controlType.length();
+        return utf8Length(deviceCode) + utf8Length(controlType);
     }
 
     @Override
@@ -45,17 +40,13 @@ public class CmdClipboardTransfer extends Cmd {
 
     @Override
     public void encode(ByteBuf out) throws IOException {
-        out.writeInt(deviceCode.length());
-        out.writeCharSequence(deviceCode, StandardCharsets.UTF_8);
-        out.writeInt(controlType.length());
-        out.writeCharSequence(controlType, StandardCharsets.UTF_8);
+        writeUtf8(out, deviceCode);
+        writeUtf8(out, controlType);
     }
 
-    public static CmdClipboardTransfer decode(ByteBuf in) {
-        int deviceCodeLength = in.readInt();
-        String deviceCode = in.readCharSequence(deviceCodeLength, StandardCharsets.UTF_8).toString();
-        int controllTypeLength = in.readInt();
-        String controlType = in.readCharSequence(controllTypeLength, StandardCharsets.UTF_8).toString();
+    public static CmdClipboardTransfer decode(ByteBuf in) throws IOException {
+        String deviceCode = readUtf8(in);
+        String controlType = readUtf8(in);
         return new CmdClipboardTransfer(deviceCode, controlType);
     }
 }

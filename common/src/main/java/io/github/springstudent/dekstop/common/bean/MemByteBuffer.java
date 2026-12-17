@@ -16,8 +16,11 @@ public class MemByteBuffer extends OutputStream {
 		this(DEFAULT_INITIAL_CAPACITY);
 	}
 
-	private MemByteBuffer(int capacity) {
-		buffer = new byte[capacity];
+	/**
+	 * 按预估大小预分配缓冲区,避免写入过程中反复 Arrays.copyOf 扩容。
+	 */
+	public MemByteBuffer(int initialCapacity) {
+		buffer = new byte[Math.max(0, initialCapacity)];
 	}
 
 	/**
@@ -27,6 +30,17 @@ public class MemByteBuffer extends OutputStream {
 	public MemByteBuffer(byte[] data) {
 		buffer = data;
 		count = data.length;
+	}
+
+	/**
+	 * 采用指定的底层数组并限定有效长度(不拷贝)。
+	 */
+	public MemByteBuffer(byte[] data, int size) {
+		if (size < 0 || size > data.length) {
+			throw new IllegalArgumentException("invalid size=" + size + ", arrayLength=" + data.length);
+		}
+		buffer = data;
+		count = size;
 	}
 
 	public int size() {
@@ -43,10 +57,6 @@ public class MemByteBuffer extends OutputStream {
 		return buffer;
 	}
 
-	public byte[] getInternal() {
-		return Arrays.copyOf(buffer, count);
-	}
-
 	public int mark() {
 		return count;
 	}
@@ -57,23 +67,12 @@ public class MemByteBuffer extends OutputStream {
 
 	/**
 	 * Writes the specified byte to this output stream. The general contract for
-	 * <code>write</code> is that one byte is written to the output stream. The
-	 * byte to be written is the eight low-order bits of the argument
-	 * <code>b</code>. The 24 high-order bits of <code>b</code> are ignored.
+	 * <code>write</code> is that it writes one byte. The 24 high-order bits are ignored.
 	 */
 	@Override
 	public void write(int val) {
 		ensureCapacity(count + 1);
 		buffer[count++] = (byte) val;
-	}
-
-	/**
-	 * @see #write(int)
-	 */
-	private void write(int val1, int val2) {
-		ensureCapacity(count + 2);
-		buffer[count++] = (byte) val1;
-		buffer[count++] = (byte) val2;
 	}
 
 	@Override
@@ -95,15 +94,20 @@ public class MemByteBuffer extends OutputStream {
 	 * Equivalent to the DataOutputStream version (!)
 	 */
 	public final void writeInt(int val) {
-		write((val >>> 24) & 0xFF, (val >>> 16) & 0xFF);
-		write((val >>> 8) & 0xFF, val & 0xFF);
+		ensureCapacity(count + 4);
+		buffer[count++] = (byte) (val >>> 24);
+		buffer[count++] = (byte) (val >>> 16);
+		buffer[count++] = (byte) (val >>> 8);
+		buffer[count++] = (byte) val;
 	}
 
 	/**
 	 * Equivalent to the DataOutputStream version (!)
 	 */
 	public final void writeShort(int val) {
-		write((val >>> 8) & 0xFF, val & 0xFF);
+		ensureCapacity(count + 2);
+		buffer[count++] = (byte) (val >>> 8);
+		buffer[count++] = (byte) val;
 	}
 
 	public void writeLenAsShort(int mark) {
@@ -116,8 +120,9 @@ public class MemByteBuffer extends OutputStream {
 
 	public void fill(int len, int val) {
 		ensureCapacity(count + len);
+		final byte b = (byte) val;
 		for (int i = count; i < count + len; i++) {
-			buffer[i] = (byte) val;
+			buffer[i] = b;
 		}
 		count += len;
 	}
@@ -128,11 +133,14 @@ public class MemByteBuffer extends OutputStream {
 		count += len;
 	}
 
-	private void ensureCapacity(int newCount) {
-		if (newCount > buffer.length) {
-			int newCapacity = Math.max(buffer.length << 1, newCount);
-			if (newCapacity < buffer.length * 3 / 2) {
-				newCapacity = buffer.length * 3 / 2;
+	/**
+	 * 确保底层数组至少能容纳 minCapacity 个字节(扩容策略为翻倍)。
+	 */
+	public void ensureCapacity(int minCapacity) {
+		if (minCapacity > buffer.length) {
+			int newCapacity = Math.max(buffer.length << 1, minCapacity);
+			if (newCapacity < 0) {
+				newCapacity = minCapacity;
 			}
 			buffer = Arrays.copyOf(buffer, newCapacity);
 		}

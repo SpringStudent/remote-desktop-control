@@ -39,13 +39,13 @@ import static java.awt.event.KeyEvent.*;
  **/
 public class RemoteControlled extends RemoteControll implements CompressorEngineListener, RemoteScreenRobot {
 
-    private CaptureEngine captureEngine;
+    private volatile CaptureEngine captureEngine;
 
     private CompressorEngine compressorEngine;
 
-    private CaptureEngineConfiguration captureEngineConfiguration;
+    private volatile CaptureEngineConfiguration captureEngineConfiguration;
 
-    private CompressorEngineConfiguration compressorEngineConfiguration;
+    private volatile CompressorEngineConfiguration compressorEngineConfiguration;
 
     private static final char UNIX_SEPARATOR_CHAR = '/';
 
@@ -86,6 +86,12 @@ public class RemoteControlled extends RemoteControll implements CompressorEngine
         captureEngine.configure(captureEngineConfiguration);
         compressorEngine = new CompressorEngine();
         compressorEngine.configure(compressorEngineConfiguration);
+        compressorEngine.setResyncCallback(() -> {
+            CaptureEngine current = captureEngine;
+            if (current != null) {
+                current.requestReset();
+            }
+        });
         captureEngine.addListener(compressorEngine);
         compressorEngine.addListener(this);
         captureEngine.setNetworkAvailableCheck(this::isScreenChannelWritable);
@@ -113,10 +119,13 @@ public class RemoteControlled extends RemoteControll implements CompressorEngine
             Log.warn("RemoteControlled session already started, ignore duplicate start");
             return;
         }
-        captureEngine.configure(new CaptureEngineConfiguration());
-        compressorEngine.configure(new CompressorEngineConfiguration());
-        captureEngine.start();
+        // 用当前已协商配置重置采集/压缩引擎(产生 reset 全量帧),不要用本地 Preferences
+        // 重新构造默认配置:否则会话开始前刚下发的远端配置会被覆盖,首屏模式/压缩参数丢失。
+        // 必须先启动压缩引擎再启动采集引擎,避免采集线程先回调 onCaptured 时 executor 仍为 null。
+        captureEngine.configure(captureEngineConfiguration);
+        compressorEngine.configure(compressorEngineConfiguration);
         compressorEngine.start(1);
+        captureEngine.start();
         startP2PListener();
         super.start();
     }
@@ -310,9 +319,11 @@ public class RemoteControlled extends RemoteControll implements CompressorEngine
         if (message.getKeyChar() != CHAR_UNDEFINED) {
             int dec = message.getKeyChar();
             Log.debug("KeyChar as unicode " + dec + " %s", () -> String.valueOf(message));
+            // 输入 unicode 字符前先临时释放仍按住的修饰键,输入完成后恢复按下状态,
+            // 避免修饰键残留导致组合键/字符错乱,也避免原来重复释放两次。
             pressedKeys.forEach(kc -> nativeReleaseKey(kc));
             typeUnicode(dec);
-            pressedKeys.forEach(kc -> nativeReleaseKey(kc));
+            pressedKeys.forEach(kc -> nativePressKey(kc));
             return;
         }
         Log.warn("Undefined KeyChar " + message);

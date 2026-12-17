@@ -25,6 +25,11 @@ public class NullTileCache implements TileCache {
 	}
 
 	@Override
+	public boolean contains(int cachedId) {
+		return false;
+	}
+
+	@Override
 	public int size() {
 		return 0;
 	}

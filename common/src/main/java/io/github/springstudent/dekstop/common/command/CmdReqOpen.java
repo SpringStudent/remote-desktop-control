@@ -3,12 +3,7 @@ package io.github.springstudent.dekstop.common.command;
 import io.netty.buffer.ByteBuf;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 
-/**
- * @author ZhouNing
- * @date 2025/7/9 8:19
- **/
 public class CmdReqOpen extends Cmd {
     private String deviceCode;
 
@@ -27,7 +22,7 @@ public class CmdReqOpen extends Cmd {
 
     @Override
     public int getWireSize() {
-        return 4 + deviceCode.length();
+        return utf8Length(deviceCode);
     }
 
     @Override
@@ -37,13 +32,10 @@ public class CmdReqOpen extends Cmd {
 
     @Override
     public void encode(ByteBuf out) throws IOException {
-        out.writeInt(deviceCode.length());
-        out.writeCharSequence(deviceCode, StandardCharsets.UTF_8);
+        writeUtf8(out, deviceCode);
     }
 
-    public static CmdReqOpen decode(ByteBuf in) {
-        int deviceCodeLength = in.readInt();
-        String deviceCode = in.readCharSequence(deviceCodeLength, StandardCharsets.UTF_8).toString();
-        return new CmdReqOpen(deviceCode);
+    public static CmdReqOpen decode(ByteBuf in) throws IOException {
+        return new CmdReqOpen(readUtf8(in));
     }
 }

@@ -53,7 +53,7 @@ public abstract class RemoteControll implements ClipboardOwner, RemoteClpboardLi
         return t;
     });
 
-    private Channel channel;
+    private volatile Channel channel;
 
     private volatile Channel p2pChannel;
 

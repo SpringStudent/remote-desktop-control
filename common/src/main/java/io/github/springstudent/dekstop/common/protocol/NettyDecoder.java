@@ -1,10 +1,13 @@
 package io.github.springstudent.dekstop.common.protocol;
 
+import io.github.springstudent.dekstop.common.bean.Constants;
 import io.github.springstudent.dekstop.common.command.*;
 import io.netty.buffer.ByteBuf;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.handler.codec.ByteToMessageDecoder;
+import io.netty.handler.codec.CorruptedFrameException;
 
+import java.io.IOException;
 import java.util.List;
 
 import static java.lang.String.format;
@@ -23,76 +26,87 @@ public class NettyDecoder extends ByteToMessageDecoder {
         Cmd.decodeMagicNumber(byteBuf);
         CmdType cmdType = Cmd.decodeEnum(byteBuf, CmdType.class);
         int wireSize = Cmd.decodeWireSize(byteBuf);
+        if (wireSize < 0 || wireSize > Constants.MAX_FRAME_SIZE) {
+            throw new CorruptedFrameException(format("invalid wireSize=%d, cmdType=%s", wireSize, cmdType));
+        }
         if (byteBuf.readableBytes() < wireSize) {
             byteBuf.resetReaderIndex();
             return;
         }
+        // 只把本帧的负载交给命令解码器,防止任一字段长度读取越界到下一帧,并统一校验是否恰好消费完。
+        final ByteBuf frame = byteBuf.readSlice(wireSize);
+        final Cmd cmd;
         switch (cmdType) {
             case ReqPing:
-                list.add(new CmdReqPing());
+                cmd = new CmdReqPing();
                 break;
             case ResPong:
-                list.add(new CmdResPong());
+                cmd = new CmdResPong();
                 break;
             case ReqCapture:
-                list.add(CmdReqCapture.decode(byteBuf));
+                cmd = CmdReqCapture.decode(frame);
                 break;
             case ResCapture:
-                list.add(CmdResCapture.decode(byteBuf));
+                cmd = CmdResCapture.decode(frame);
                 break;
             case ResCliInfo:
-                list.add(CmdResCliInfo.decode(byteBuf));
+                cmd = CmdResCliInfo.decode(frame);
                 break;
             case Capture:
-                list.add(CmdCapture.decode(byteBuf));
+                cmd = CmdCapture.decode(frame);
                 break;
             case CaptureConfig:
-                list.add(CmdCaptureConf.decode(byteBuf));
+                cmd = CmdCaptureConf.decode(frame);
                 break;
             case CompressorConfig:
-                list.add(CmdCompressorConf.decode(byteBuf));
+                cmd = CmdCompressorConf.decode(frame);
                 break;
             case KeyControl:
-                list.add(CmdKeyControl.decode(byteBuf));
+                cmd = CmdKeyControl.decode(frame);
                 break;
             case MouseControl:
-                list.add(CmdMouseControl.decode(byteBuf));
+                cmd = CmdMouseControl.decode(frame);
                 break;
             case ClipboardText:
-                list.add(CmdClipboardText.decode(byteBuf));
+                cmd = CmdClipboardText.decode(frame);
                 break;
             case ReqRemoteClipboard:
-                list.add(new CmdReqRemoteClipboard());
+                cmd = new CmdReqRemoteClipboard();
                 break;
             case ClipboardTransfer:
-                list.add(CmdClipboardTransfer.decode(byteBuf));
+                cmd = CmdClipboardTransfer.decode(frame);
                 break;
             case ResRemoteClipboard:
-                list.add(new CmdResRemoteClipboard());
+                cmd = new CmdResRemoteClipboard();
                 break;
             case ReqCliInfo:
-                list.add(CmdReqCliInfo.decode(byteBuf));
+                cmd = CmdReqCliInfo.decode(frame);
                 break;
             case SelectScreen:
-                list.add(CmdSelectScreen.decode(byteBuf));
+                cmd = CmdSelectScreen.decode(frame);
                 break;
             case ChangePwd:
-                list.add(CmdChangePwd.decode(byteBuf));
+                cmd = CmdChangePwd.decode(frame);
                 break;
             case P2POffer:
-                list.add(CmdP2POffer.decode(byteBuf));
+                cmd = CmdP2POffer.decode(frame);
                 break;
             case P2PAnswer:
-                list.add(CmdP2PAnswer.decode(byteBuf));
+                cmd = CmdP2PAnswer.decode(frame);
                 break;
             case ReqOpen:
-                list.add(CmdReqOpen.decode(byteBuf));
+                cmd = CmdReqOpen.decode(frame);
                 break;
             case ResOpen:
-                list.add(CmdResOpen.decode(byteBuf));
+                cmd = CmdResOpen.decode(frame);
                 break;
             default:
                 throw new IllegalArgumentException(format("unknown cmdType=%s", cmdType));
         }
+        if (frame.isReadable()) {
+            throw new IOException(format("cmdType=%s wireSize=%d not fully consumed, remaining=%d",
+                    cmdType, wireSize, frame.readableBytes()));
+        }
+        list.add(cmd);
     }
 }

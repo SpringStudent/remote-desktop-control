@@ -1,13 +1,9 @@
 package io.github.springstudent.dekstop.common.command;
 
 import io.netty.buffer.ByteBuf;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 
-/**
- * @author ZhouNing
- * @date 2024/12/11 8:57
- **/
+import java.io.IOException;
+
 public class CmdResCliInfo extends Cmd {
 
     private String deviceCode;
@@ -26,7 +22,7 @@ public class CmdResCliInfo extends Cmd {
 
     @Override
     public int getWireSize() {
-        return deviceCode.length() + password.length() + 8;
+        return utf8Length(deviceCode) + utf8Length(password);
     }
 
     public String getDeviceCode() {
@@ -39,17 +35,13 @@ public class CmdResCliInfo extends Cmd {
 
     @Override
     public void encode(ByteBuf out) throws IOException {
-        out.writeInt(deviceCode.length());
-        out.writeCharSequence(deviceCode, StandardCharsets.UTF_8);
-        out.writeInt(password.length());
-        out.writeCharSequence(password, StandardCharsets.UTF_8);
+        writeUtf8(out, deviceCode);
+        writeUtf8(out, password);
     }
 
-    public static CmdResCliInfo decode(ByteBuf in) {
-        int deviceCodeLength = in.readInt();
-        String deviceCode = in.readCharSequence(deviceCodeLength, StandardCharsets.UTF_8).toString();
-        int passwordLength = in.readInt();
-        String password = in.readCharSequence(passwordLength, StandardCharsets.UTF_8).toString();
+    public static CmdResCliInfo decode(ByteBuf in) throws IOException {
+        String deviceCode = readUtf8(in);
+        String password = readUtf8(in);
         return new CmdResCliInfo(deviceCode, password);
     }
 

@@ -40,8 +40,9 @@ public class RemoteChannelHandler extends SimpleChannelInboundHandler<Cmd> {
 
     @Override
     public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) throws Exception {
+        // 解码/协议异常后缓冲区已不可信,必须关闭通道并交给重连逻辑恢复,否则连接永久失步。
         Log.error("client exceptionCaught error", cause);
-        super.exceptionCaught(ctx, cause);
+        ctx.close();
     }
 
 }

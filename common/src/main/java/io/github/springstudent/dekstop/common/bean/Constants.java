@@ -49,4 +49,10 @@ public class Constants {
 
     public static final int RELAY_WRITE_BUFFER_HIGH_WATER_MARK = 256 * 1024;
 
+    /**
+     * 单帧负载上限(字节)。超过该值的帧视为非法协议数据并立即断开连接,
+     * 避免恶意/异常 wireSize 让解码缓冲区无限累积。
+     */
+    public static final int MAX_FRAME_SIZE = 64 * 1024 * 1024;
+
 }

@@ -73,7 +73,7 @@ public class CmdCapture extends Cmd {
             new CmdCompressorConf(compressionConfiguration).encode(out);
         }
         out.writeInt(payload.size());
-        out.writeBytes(payload.getInternal(), 0, payload.size());
+        out.writeBytes(payload.rawBuffer(), 0, payload.size());
     }
 
     public static CmdCapture decode(ByteBuf in) throws IOException {
@@ -85,7 +85,7 @@ public class CmdCapture extends Cmd {
         } else {
             compressionConfiguration = null;
         }
-        final int len = in.readInt();
+        final int len = readLength(in);
         final byte[] data = new byte[len];
         in.readBytes(data);
         return new CmdCapture(id, compressionMethod, compressionConfiguration, new MemByteBuffer(data));

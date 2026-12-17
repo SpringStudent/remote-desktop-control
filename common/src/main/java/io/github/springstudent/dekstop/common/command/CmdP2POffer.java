@@ -3,7 +3,6 @@ package io.github.springstudent.dekstop.common.command;
 import io.netty.buffer.ByteBuf;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -15,6 +14,8 @@ import java.util.List;
  * @date 2026/07/21
  */
 public class CmdP2POffer extends Cmd {
+
+    private static final int MAX_ADDRESSES = 64;
 
     private List<String> addresses;
     private int port;
@@ -45,7 +46,7 @@ public class CmdP2POffer extends Cmd {
         int size = 4 + 4; // address count (int) + port (int)
         if (addresses != null) {
             for (String addr : addresses) {
-                size += 4 + addr.length(); // length prefix (int) + UTF-8 bytes
+                size += utf8Length(addr); // length prefix (int) + UTF-8 bytes
             }
         }
         return size;
@@ -62,19 +63,20 @@ public class CmdP2POffer extends Cmd {
         out.writeInt(count);
         if (addresses != null) {
             for (String addr : addresses) {
-                out.writeInt(addr.length());
-                out.writeCharSequence(addr, StandardCharsets.UTF_8);
+                writeUtf8(out, addr);
             }
         }
         out.writeInt(port);
     }
 
-    public static CmdP2POffer decode(ByteBuf in) {
+    public static CmdP2POffer decode(ByteBuf in) throws IOException {
         int count = in.readInt();
+        if (count < 0 || count > MAX_ADDRESSES) {
+            throw new IOException("invalid P2P address count: " + count);
+        }
         List<String> addresses = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
-            int len = in.readInt();
-            addresses.add(in.readCharSequence(len, StandardCharsets.UTF_8).toString());
+            addresses.add(readUtf8(in));
         }
         int port = in.readInt();
         return new CmdP2POffer(addresses, port);

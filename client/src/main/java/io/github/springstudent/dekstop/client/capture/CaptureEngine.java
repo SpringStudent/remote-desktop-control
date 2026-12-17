@@ -3,7 +3,6 @@ package io.github.springstudent.dekstop.client.capture;
 import io.github.springstudent.dekstop.client.bean.Capture;
 import io.github.springstudent.dekstop.client.bean.CaptureTile;
 import io.github.springstudent.dekstop.client.bean.Listeners;
-import io.github.springstudent.dekstop.client.bean.Position;
 import io.github.springstudent.dekstop.client.concurrent.RunnableEx;
 import io.github.springstudent.dekstop.common.bean.Gray8Bits;
 import io.github.springstudent.dekstop.common.configuration.CaptureEngineConfiguration;
@@ -54,6 +53,17 @@ public class CaptureEngine implements ReConfigurable<CaptureEngineConfiguration>
      * 仅由采集线程使用,避免每个瓦片 new 一个 Adler32(每帧 2040 次分配)。
      */
     private final Adler32 adler32 = new Adler32();
+
+    /**
+     * 请求下一次采集发送全量复位帧(配置变更或压缩失败后由外部线程触发)。
+     */
+    public void requestReset() {
+        synchronized (reconfigurationLOCK) {
+            if (configuration != null) {
+                this.reconfigured = true;
+            }
+        }
+    }
 
     /**
      * 画面数据能不能发得出去(写缓冲未积压)。默认永远可发,由发送方(被控端)注入实际判断。
@@ -242,8 +252,9 @@ public class CaptureEngine implements ReConfigurable<CaptureEngineConfiguration>
             // 自适应节拍:处理耗时超过 tick 时不再按 tick 网格对齐等待(原逻辑会因此成倍跳帧),
             // 而是按实际耗时决定下一帧起点,把帧率稳定在硬件能承受的上限。
             final long cost = System.currentTimeMillis() - frameStart;
-            skipped = cost > effectiveTick ? (int) Math.min(Integer.MAX_VALUE, cost / effectiveTick - 1) : 0;
-            captureId += skipped;
+            // 本帧处理超出一个 tick 时,统计本帧因耗时被跳过的 tick 数;不能覆盖网络暂停分支累计的 skipped。
+            final int costSkipped = cost > effectiveTick ? (int) Math.min(Integer.MAX_VALUE, cost / effectiveTick - 1) : 0;
+            skipped = costSkipped;
             final long wait = frameStart + Math.max(effectiveTick, cost) - System.currentTimeMillis();
             if (wait > 0) {
                 Thread.sleep(wait);
@@ -275,8 +286,7 @@ public class CaptureEngine implements ReConfigurable<CaptureEngineConfiguration>
             previousCapture = new long[length];
             resetPreviousCapture();
         }
-        CaptureTile[] dirty = new CaptureTile[length];
-        boolean hasDirty = false;
+        CaptureTile[] dirty = null;
         final int pixelSize = captureColors ? 4 : 1;
         final int screenRowBytes = captureDimension.width * pixelSize;
         int tileId = 0;
@@ -288,13 +298,16 @@ public class CaptureEngine implements ReConfigurable<CaptureEngineConfiguration>
                 final long cs = tileChecksum(capture, screenRowBytes, tx, ty, tw, th, pixelSize);
                 if (cs != previousCapture[tileId]) {
                     final byte[] tileData = createTile(capture, captureDimension.width, tw, th, tx, ty, pixelSize);
-                    dirty[tileId] = new CaptureTile(cs, new Position(tx, ty), tw, th, tileData);
-                    hasDirty = true;
+                    // 延迟到确实有脏瓦片时才分配 dirty 数组,静止画面零多余分配
+                    if (dirty == null) {
+                        dirty = new CaptureTile[length];
+                    }
+                    dirty[tileId] = new CaptureTile(cs, tx, ty, tw, th, tileData);
                 }
                 ++tileId;
             }
         }
-        return hasDirty ? dirty : null;
+        return dirty;
     }
 
     /**
