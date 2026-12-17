@@ -7,14 +7,14 @@ public class NullZipper implements Zipper {
 	@Override
     public MemByteBuffer zip(MemByteBuffer unzipped) {
 		final MemByteBuffer zipped = new MemByteBuffer();
-		zipped.write(unzipped.getInternal(), 0, unzipped.size());
+		zipped.write(unzipped.rawBuffer(), 0, unzipped.size());
 		return zipped;
 	}
 
 	@Override
     public MemByteBuffer unzip(MemByteBuffer zipped) {
 		final MemByteBuffer unzipped = new MemByteBuffer();
-		unzipped.write(zipped.getInternal(), 0, zipped.size());
+		unzipped.write(zipped.rawBuffer(), 0, zipped.size());
 		return unzipped;
 	}
 }

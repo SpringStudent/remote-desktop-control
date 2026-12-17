@@ -6,7 +6,7 @@ import io.github.springstudent.dekstop.common.bean.MemByteBuffer;
 public class PackBitsRunLengthEncoder implements RunLengthEncoder {
 	@Override
     public void runLengthEncode(MemByteBuffer out, MemByteBuffer capture) {
-		final byte[] xcapture = capture.getInternal();
+		final byte[] xcapture = capture.rawBuffer();
 		final int len = capture.size();
 		int pprev = -1;
 		int prev = -1;
@@ -18,7 +18,7 @@ public class PackBitsRunLengthEncoder implements RunLengthEncoder {
 				if (start < pos - 2) {
 					encodeVerbatim(out, xcapture, start, pos - 2);
 				}
-				start = pos = encodeRun(out, xcapture, pos - 2);
+				start = pos = encodeRun(out, xcapture, pos - 2, len);
 				pprev = prev = -1;
 			} else {
 				pprev = prev;
@@ -46,10 +46,11 @@ public class PackBitsRunLengthEncoder implements RunLengthEncoder {
 		}
 	}
 
-    private int encodeRun(MemByteBuffer out, byte[] in, int from) {
+    private int encodeRun(MemByteBuffer out, byte[] in, int from, int end) {
 		final int val = in[from];
 		int pos = from;
-		while (pos < in.length && in[pos] == val) {
+		// 只能扫描到逻辑结束位置:rawBuffer() 的长度可能大于有效数据长度
+		while (pos < end && in[pos] == val) {
 			++pos;
 		}
 		// [ from .. pos [
@@ -72,7 +73,7 @@ public class PackBitsRunLengthEncoder implements RunLengthEncoder {
 
 	@Override
     public void runLengthDecode(MemByteBuffer out, MemByteBuffer encoded) {
-		final byte[] xencoded = encoded.getInternal();
+		final byte[] xencoded = encoded.rawBuffer();
 		final int len = encoded.size();
 		int pos = 0;
 		while (pos < len) {

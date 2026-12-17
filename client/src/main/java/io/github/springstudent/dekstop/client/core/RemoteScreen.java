@@ -42,7 +42,7 @@ public class RemoteScreen extends JFrame {
     private double yFactor = DEFAULT_FACTOR;
 
     private StatusBar statusBar;
-    private Dimension canvas;
+    private volatile Dimension canvas;
 
     private CanvasPannel screenPannel;
 
@@ -119,12 +119,8 @@ public class RemoteScreen extends JFrame {
             public void actionPerformed(ActionEvent ev) {
                 fitToScreenActivated.set(!fitToScreenActivated.get());
                 fitToScreenItem.setSelected(fitToScreenActivated.get());
-                if (fitToScreenActivated.get()) {
-                    resetCanvas();
-                } else {
-                    resetFactors();
-                }
-                repaint();
+                // 画面静止时不会再有新帧到达,必须立刻同步面板尺寸,不能只等 onDeCompressed
+                refreshFitToScreen();
             }
         });
         // 保持宽高比菜单项
@@ -133,8 +129,7 @@ public class RemoteScreen extends JFrame {
             public void actionPerformed(ActionEvent ev) {
                 keepAspectRatioActivated.set(!keepAspectRatioActivated.get());
                 keepAspectRatioItem.setSelected(keepAspectRatioActivated.get());
-                resetCanvas();
-                repaint();
+                refreshFitToScreen();
             }
         });
         keepAspectRatioItem.setEnabled(false);
@@ -358,7 +353,13 @@ public class RemoteScreen extends JFrame {
                 if (resizeTimer != null) {
                     resizeTimer.stop();
                 }
-                resizeTimer = new Timer(500, e -> resetCanvas());
+                resizeTimer = new Timer(500, e -> {
+                    if (fitToScreenActivated.get()) {
+                        refreshFitToScreen();
+                    } else {
+                        resetCanvas();
+                    }
+                });
                 resizeTimer.setRepeats(false);
                 resizeTimer.start();
             }
@@ -426,13 +427,52 @@ public class RemoteScreen extends JFrame {
 
     public void computeScaleFactors(int sourceWidth, int sourceHeight, boolean keepAspectRatio) {
         Log.debug(format("ComputeScaleFactors for w: %d h: %d", sourceWidth, sourceHeight));
-        canvas = screenPanelWrapper.getSize();
-        canvas.setSize(canvas.getWidth() - OFFSET, canvas.getHeight() - OFFSET);
-        xFactor = canvas.getWidth() / sourceWidth;
-        yFactor = canvas.getHeight() / sourceHeight;
+        // 用视口可用区域计算画布,而不是滚动面板外框尺寸:外框含边框/滚动条,算出的画布会略大于视口,
+        // 面板一旦比视口大,滚动条就会出现
+        final Dimension viewportSize = screenPanelWrapper.getViewport().getExtentSize();
+        final int canvasWidth = Math.max(1, viewportSize.width - OFFSET);
+        final int canvasHeight = Math.max(1, viewportSize.height - OFFSET);
+        canvas = new Dimension(canvasWidth, canvasHeight);
+        xFactor = canvasWidth / (double) sourceWidth;
+        yFactor = canvasHeight / (double) sourceHeight;
         if (keepAspectRatio && abs(xFactor - yFactor) > 0.01) {
             resizeWindow(sourceWidth, sourceHeight);
         }
+    }
+
+    /**
+     * 重新计算并应用“适配屏幕”布局(在 EDT 上执行)。
+     * <p>
+     * 画面是差量发送的,静止桌面可能长时间没有新帧到达,所以切换适配屏幕、保持宽高比或窗口尺寸变化后,
+     * 不能等下一帧的 onDeCompressed 来更新面板尺寸,必须在这里主动重算并同步。
+     */
+    private void refreshFitToScreen() {
+        if (!SwingUtilities.isEventDispatchThread()) {
+            SwingUtilities.invokeLater(this::refreshFitToScreen);
+            return;
+        }
+        if (!fitToScreenActivated.get()) {
+            // 退出适配模式:恢复按需滚动条,面板恢复为源画面尺寸
+            screenPanelWrapper.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED);
+            screenPanelWrapper.setVerticalScrollBarPolicy(ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED);
+            resetCanvas();
+            resetFactors();
+            screenPannel.refreshFitLayout();
+            return;
+        }
+        // 适配模式下禁用滚动条:视口始终是完整可用区域,画布尺寸不会因滚动条出现/消失而抖动,
+        // 面板按画布尺寸设置后也永远不会撑出滚动条
+        screenPanelWrapper.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        screenPanelWrapper.setVerticalScrollBarPolicy(ScrollPaneConstants.VERTICAL_SCROLLBAR_NEVER);
+        screenPanelWrapper.doLayout(); // 立即让视口占满整个滚动面板,后面读到的 extentSize 才是准确的
+        final BufferedImage image = screenPannel.getCaptureImage();
+        if (image == null) {
+            return;
+        }
+        resetCanvas();
+        computeScaleFactors(image.getWidth(), image.getHeight(), keepAspectRatioActivated.get());
+        screenPannel.refreshFitLayout();
+        screenPanelWrapper.getViewport().setViewPosition(new Point(0, 0));
     }
 
     private void resizeWindow(int sourceWidth, int sourceHeight) {
@@ -525,13 +565,18 @@ public class RemoteScreen extends JFrame {
             if (image == null) {
                 return;
             }
-            final Dimension scaled = canvas;
-            if (fitToScreenActivated.get() && scaled != null && scaled.width > 0 && scaled.height > 0) {
-                // 直接在绘制阶段缩放,不再每帧生成一张缩放后的临时图(原实现每帧多分配 8MB 并做一次全图重采样)
+            if (fitToScreenActivated.get()) {
+                // 适配模式下,面板尺寸已经同步为缩放后的画布尺寸(见 updatePanelSize),这里把画面缩放到面板自身大小。
+                // 面板必须和缩放后的显示尺寸等大;如果仍按源画面尺寸(1920x1080)设置,面板会比视口大,滚动条就会出现。
+                final int width = getWidth();
+                final int height = getHeight();
+                if (width <= 0 || height <= 0) {
+                    return;
+                }
                 final Graphics2D g2 = (Graphics2D) g;
                 final Object oldInterpolation = g2.getRenderingHint(RenderingHints.KEY_INTERPOLATION);
                 g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-                g2.drawImage(image, 0, 0, scaled.width, scaled.height, null);
+                g2.drawImage(image, 0, 0, width, height, null);
                 if (oldInterpolation != null) {
                     g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, oldInterpolation);
                 }
@@ -551,16 +596,8 @@ public class RemoteScreen extends JFrame {
             try {
                 final BufferedImage image = pendingImage.getAndSet(null);
                 if (image != null) {
-                    final int captureImageWidth = image.getWidth();
-                    final int captureImageHeight = image.getHeight();
-                    if (captureWidth != captureImageWidth || captureHeight != captureImageHeight) {
-                        captureWidth = captureImageWidth;
-                        captureHeight = captureImageHeight;
-                        final Dimension size = new Dimension(captureImageWidth, captureImageHeight);
-                        setSize(size);
-                        setPreferredSize(size);
-                    }
                     captureImage = image;
+                    updatePanelSize(image);
                     repaint();
                 }
             } finally {
@@ -570,6 +607,41 @@ public class RemoteScreen extends JFrame {
             if (pendingImage.get() != null && repaintScheduled.compareAndSet(false, true)) {
                 SwingUtilities.invokeLater(this::applyPendingImage);
             }
+        }
+
+        /**
+         * 适配屏幕时面板尺寸取缩放后的画布尺寸,否则取源画面尺寸(可滚动查看原始大小)。
+         */
+        private void updatePanelSize(final BufferedImage image) {
+            final Dimension scaled = canvas;
+            final boolean fit = fitToScreenActivated.get() && scaled != null && scaled.width > 0 && scaled.height > 0;
+            final int targetWidth = fit ? scaled.width : image.getWidth();
+            final int targetHeight = fit ? scaled.height : image.getHeight();
+            if (captureWidth != targetWidth || captureHeight != targetHeight) {
+                captureWidth = targetWidth;
+                captureHeight = targetHeight;
+                final Dimension size = new Dimension(targetWidth, targetHeight);
+                setSize(size);
+                setPreferredSize(size);
+                revalidate();
+            }
+        }
+
+        BufferedImage getCaptureImage() {
+            return captureImage;
+        }
+
+        /**
+         * 立即按当前 fit/canvas 状态同步面板尺寸并重绘(供菜单切换、窗口尺寸变化时在 EDT 上调用)。
+         */
+        void refreshFitLayout() {
+            final BufferedImage image = captureImage;
+            if (image == null) {
+                return;
+            }
+            updatePanelSize(image);
+            revalidate();
+            repaint();
         }
     }
 }
