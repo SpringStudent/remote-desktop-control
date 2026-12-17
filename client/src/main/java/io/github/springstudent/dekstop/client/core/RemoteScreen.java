@@ -17,6 +17,7 @@ import java.awt.image.BufferedImage;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static io.github.springstudent.dekstop.client.utils.ImageUtilities.getOrCreateIcon;
 import static java.awt.event.KeyEvent.VK_CONTROL;
@@ -499,12 +500,19 @@ public class RemoteScreen extends JFrame {
         listeners.getListeners().forEach(listener -> listener.onKeyReleased(keyCode, keyChar));
     }
 
-    static class CanvasPannel extends JPanel {
+    class CanvasPannel extends JPanel {
 
         private int captureWidth = -1;
         private int captureHeight = -1;
 
-        private transient BufferedImage captureImage;
+        private transient volatile BufferedImage captureImage;
+
+        /**
+         * 只保留最新一帧:EDT 来不及绘制时旧帧直接丢弃,避免 invokeLater 队列无限堆积。
+         */
+        private final AtomicReference<BufferedImage> pendingImage = new AtomicReference<>();
+
+        private final AtomicBoolean repaintScheduled = new AtomicBoolean(false);
 
         CanvasPannel() {
             setOpaque(true);
@@ -513,25 +521,55 @@ public class RemoteScreen extends JFrame {
         @Override
         protected void paintComponent(Graphics g) {
             super.paintComponent(g);
-            if (captureImage != null) {
-                g.drawImage(captureImage, 0, 0, this);
+            final BufferedImage image = captureImage;
+            if (image == null) {
+                return;
+            }
+            final Dimension scaled = canvas;
+            if (fitToScreenActivated.get() && scaled != null && scaled.width > 0 && scaled.height > 0) {
+                // 直接在绘制阶段缩放,不再每帧生成一张缩放后的临时图(原实现每帧多分配 8MB 并做一次全图重采样)
+                final Graphics2D g2 = (Graphics2D) g;
+                final Object oldInterpolation = g2.getRenderingHint(RenderingHints.KEY_INTERPOLATION);
+                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                g2.drawImage(image, 0, 0, scaled.width, scaled.height, null);
+                if (oldInterpolation != null) {
+                    g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, oldInterpolation);
+                }
+            } else {
+                g.drawImage(image, 0, 0, this);
             }
         }
 
-        void onCaptureUpdated(final BufferedImage captureImage) {
-            SwingUtilities.invokeLater(() -> {
-                final int captureImageWidth = captureImage.getWidth();
-                final int captureImageHeight = captureImage.getHeight();
-                if (captureWidth != captureImageWidth || captureHeight != captureImageHeight) {
-                    this.captureWidth = captureImageWidth;
-                    this.captureHeight = captureImageHeight;
-                    final Dimension size = new Dimension(captureImageWidth, captureImageHeight);
-                    setSize(size);
-                    setPreferredSize(size);
+        void onCaptureUpdated(final BufferedImage image) {
+            pendingImage.set(image);
+            if (repaintScheduled.compareAndSet(false, true)) {
+                SwingUtilities.invokeLater(this::applyPendingImage);
+            }
+        }
+
+        private void applyPendingImage() {
+            try {
+                final BufferedImage image = pendingImage.getAndSet(null);
+                if (image != null) {
+                    final int captureImageWidth = image.getWidth();
+                    final int captureImageHeight = image.getHeight();
+                    if (captureWidth != captureImageWidth || captureHeight != captureImageHeight) {
+                        captureWidth = captureImageWidth;
+                        captureHeight = captureImageHeight;
+                        final Dimension size = new Dimension(captureImageWidth, captureImageHeight);
+                        setSize(size);
+                        setPreferredSize(size);
+                    }
+                    captureImage = image;
+                    repaint();
                 }
-                this.captureImage = captureImage;
-                repaint();
-            });
+            } finally {
+                repaintScheduled.set(false);
+            }
+            // 处理期间若又到了新帧,补一次调度,保证最新帧一定会被绘制
+            if (pendingImage.get() != null && repaintScheduled.compareAndSet(false, true)) {
+                SwingUtilities.invokeLater(this::applyPendingImage);
+            }
         }
     }
 }

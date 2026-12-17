@@ -14,6 +14,8 @@ import io.github.springstudent.dekstop.common.utils.UnitUtilities;
 import java.awt.*;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
+import java.util.zip.Adler32;
 
 import static java.lang.Math.min;
 import static java.lang.String.format;
@@ -29,6 +31,21 @@ public class CaptureEngine implements ReConfigurable<CaptureEngineConfiguration>
     private final Listeners<CaptureEngineListener> listeners = new Listeners<>();
 
     private Thread thread;
+
+    /**
+     * 仅由采集线程使用,避免每个瓦片 new 一个 Adler32(每帧 2040 次分配)。
+     */
+    private final Adler32 adler32 = new Adler32();
+
+    /**
+     * 画面数据能不能发得出去(写缓冲未积压)。默认永远可发,由发送方(被控端)注入实际判断。
+     */
+    private volatile BooleanSupplier networkAvailableCheck = () -> true;
+
+    /**
+     * 仅由采集线程读写,用于只在状态切换时打日志。
+     */
+    private boolean networkPaused;
 
     /**
      * I keep only the checksum as I do not want to keep the referenceS to the
@@ -63,6 +80,15 @@ public class CaptureEngine implements ReConfigurable<CaptureEngineConfiguration>
     @Override
     public void reconfigure(CaptureEngineConfiguration configuration) {
         configure(configuration);
+    }
+
+    /**
+     * 注入"下游是否还跟得上"的判断,用于在下游拥塞时跳过采集。
+     *
+     * @param check 返回 false 表示画面数据已发不出去(发送通道写缓冲积压)
+     */
+    public void setNetworkAvailableCheck(BooleanSupplier check) {
+        this.networkAvailableCheck = check;
     }
 
     public void addListener(CaptureEngineListener listener) {
@@ -101,9 +127,7 @@ public class CaptureEngine implements ReConfigurable<CaptureEngineConfiguration>
         Gray8Bits quantization = null;
         boolean captureColors = false;
         int tick = -1;
-        long start = -1L;
         int captureId = 0;
-        int captureCount = 0;
         int skipped = 0;
         AtomicBoolean reset = new AtomicBoolean(false);
 
@@ -114,8 +138,6 @@ public class CaptureEngine implements ReConfigurable<CaptureEngineConfiguration>
                     quantization = configuration.getCaptureQuantization();
                     captureColors = configuration.isCaptureColors();
                     tick = configuration.getCaptureTick();
-                    start = System.currentTimeMillis();
-                    captureCount = 0;
                     skipped = 0;
                     resetPreviousCapture();
                     // I'm using a flag to tag the capture as a RESET - it is then easier
@@ -127,8 +149,30 @@ public class CaptureEngine implements ReConfigurable<CaptureEngineConfiguration>
                 }
             }
 
-            ++captureCount;
+            final int effectiveTick = Math.max(1, tick);
+            if (!networkAvailableCheck.getAsBoolean()) {
+                // 下游拥塞:跳过本次采集,把帧率降到链路能承受的水平。
+                //
+                // 这样不会丢数据:跳过采集就不会执行下面的 updatePreviousCapture,
+                // 于是这些变化会在下一次采集时一并算进 dirty tiles 发出去。
+                // 反过来,如果把已经压缩好的帧丢掉,那些 tile 就永远补不回来了
+                // (被控端不会重发没有再次变化的 tile),表现为永久花屏。
+                if (!networkPaused) {
+                    networkPaused = true;
+                    Log.info(format("网络拥塞,暂停采集(帧率自适应链路)[tile: %d]", captureId));
+                }
+                Thread.sleep(effectiveTick);
+                ++skipped;
+                ++captureId;
+                continue;
+            }
+            if (networkPaused) {
+                networkPaused = false;
+                Log.info("网络恢复,继续采集");
+            }
+
             ++captureId;
+            final long frameStart = System.currentTimeMillis();
             final byte[] pixels = captureColors ? captureFactory.captureScreen(null) : captureFactory.captureScreen(quantization);
 
             if (pixels == null) {
@@ -137,7 +181,7 @@ public class CaptureEngine implements ReConfigurable<CaptureEngineConfiguration>
                 break;
             }
             fireOnRawCaptured(captureId, pixels); // debugging purpose (!)
-            final CaptureTile[] dirty = computeDirtyTiles(pixels);
+            final CaptureTile[] dirty = computeDirtyTiles(pixels, captureColors);
 
             if (dirty != null) {
                 final Capture capture = new Capture(captureId, reset.get(), skipped, 0, captureDimension, TILE_DIMENSION, dirty);
@@ -146,27 +190,17 @@ public class CaptureEngine implements ReConfigurable<CaptureEngineConfiguration>
                 reset.set(false);
             }
 
-            skipped = syncOnTick(start, captureCount, captureId, tick);
-            captureCount += skipped;
+            // 自适应节拍:处理耗时超过 tick 时不再按 tick 网格对齐等待(原逻辑会因此成倍跳帧),
+            // 而是按实际耗时决定下一帧起点,把帧率稳定在硬件能承受的上限。
+            final long cost = System.currentTimeMillis() - frameStart;
+            skipped = cost > effectiveTick ? (int) Math.min(Integer.MAX_VALUE, cost / effectiveTick - 1) : 0;
             captureId += skipped;
-
-        }
-        Log.info("The capture engine has been stopped!");
-    }
-
-    private static int syncOnTick(final long start, final int captureCount, final int captureId, final long tick) throws InterruptedException {
-        int delayedCaptureCount = 0;
-        while (true) {
-            final long captureMaxEnd = start + (captureCount + delayedCaptureCount) * tick;
-            final long capturePause = captureMaxEnd - System.currentTimeMillis();
-            if (capturePause < 0) {
-                ++delayedCaptureCount;
-//                Log.warn(format("Skipping capture (%d) %s", captureId + delayedCaptureCount, UnitUtilities.toElapsedTime(-capturePause)));
-            } else if (capturePause > 0) {
-                Thread.sleep(capturePause);
-                return delayedCaptureCount;
+            final long wait = frameStart + Math.max(effectiveTick, cost) - System.currentTimeMillis();
+            if (wait > 0) {
+                Thread.sleep(wait);
             }
         }
+        Log.info("The capture engine has been stopped!");
     }
 
     private void resetPreviousCapture() {
@@ -183,7 +217,7 @@ public class CaptureEngine implements ReConfigurable<CaptureEngineConfiguration>
         }
     }
 
-    private CaptureTile[] computeDirtyTiles(byte[] capture) {
+    private CaptureTile[] computeDirtyTiles(byte[] capture, boolean captureColors) {
         final int x = (captureDimension.width + TILE_DIMENSION.width - 1) / TILE_DIMENSION.width;
         final int y = (captureDimension.height + TILE_DIMENSION.height - 1) / TILE_DIMENSION.height;
         final int length = x * y;
@@ -193,17 +227,18 @@ public class CaptureEngine implements ReConfigurable<CaptureEngineConfiguration>
             resetPreviousCapture();
         }
         CaptureTile[] dirty = new CaptureTile[length];
-        byte[] tileData;
         boolean hasDirty = false;
-        int pixelSize = configuration.isCaptureColors() ? 4 : 1;
+        final int pixelSize = captureColors ? 4 : 1;
+        final int screenRowBytes = captureDimension.width * pixelSize;
         int tileId = 0;
         for (int ty = 0; ty < captureDimension.height; ty += TILE_DIMENSION.height) {
             final int th = min(captureDimension.height - ty, TILE_DIMENSION.height);
             for (int tx = 0; tx < captureDimension.width; tx += TILE_DIMENSION.width) {
                 final int tw = Math.min(captureDimension.width - tx, TILE_DIMENSION.width);
-                tileData = createTile(capture, captureDimension.width, tw, th, tx, ty, pixelSize);
-                final long cs = CaptureTile.computeChecksum(tileData, 0, tileData.length);
+                // 直接对源画面按行校验,未变化的瓦片不再分配/拷贝 tile 数组(绝大多数瓦片都走这条路)
+                final long cs = tileChecksum(capture, screenRowBytes, tx, ty, tw, th, pixelSize);
                 if (cs != previousCapture[tileId]) {
+                    final byte[] tileData = createTile(capture, captureDimension.width, tw, th, tx, ty, pixelSize);
                     dirty[tileId] = new CaptureTile(cs, new Position(tx, ty), tw, th, tileData);
                     hasDirty = true;
                 }
@@ -211,6 +246,20 @@ public class CaptureEngine implements ReConfigurable<CaptureEngineConfiguration>
             }
         }
         return hasDirty ? dirty : null;
+    }
+
+    /**
+     * 按瓦片对应的行序列直接计算校验和,字节顺序与 {@link #createTile} 生成的瓦片数组一致。
+     */
+    private long tileChecksum(byte[] capture, int screenRowBytes, int tx, int ty, int tw, int th, int pixelSize) {
+        adler32.reset();
+        final int rowBytes = tw * pixelSize;
+        int srcPos = ty * screenRowBytes + tx * pixelSize;
+        for (int row = 0; row < th; row++) {
+            adler32.update(capture, srcPos, rowBytes);
+            srcPos += screenRowBytes;
+        }
+        return adler32.getValue();
     }
 
     /**

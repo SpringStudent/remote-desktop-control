@@ -27,10 +27,11 @@ public class NettyChannelBrother {
     }
 
     public void startControl() {
-        NettyUtils.updateControllFlag(controller, Constants.CONTROLLER);
+        // 先写 deviceCode 再写 flag,避免其它线程看到 CONTROLLER 标志时 deviceCode 仍为 null
         NettyUtils.updateControllDeviceCode(controller, NettyUtils.getDeviceCode(controlled));
-        NettyUtils.updateControllFlag(controlled, Constants.CONTROLLED);
+        NettyUtils.updateControllFlag(controller, Constants.CONTROLLER);
         NettyUtils.updateControllDeviceCode(controlled, NettyUtils.getDeviceCode(controller));
+        NettyUtils.updateControllFlag(controlled, Constants.CONTROLLED);
         controller.writeAndFlush(new CmdResCapture(CmdResCapture.START, MapUtil.getInt(NettyUtils.getCliInfo(controlled), "screenNum", 0)));
         controlled.writeAndFlush(new CmdResCapture(CmdResCapture.START_));
     }
@@ -41,6 +42,15 @@ public class NettyChannelBrother {
         NettyUtils.updateControllDeviceCode(controller, null);
         NettyUtils.updateControllFlag(controlled, null);
         NettyUtils.updateControllDeviceCode(controlled, null);
+        // 会话结束/解绑时恢复读取:背压期间服务器可能把被控端通道的 autoRead 置为 false,
+        // 若此时控制端断开或主动停止,channelWritabilityChanged 不会再触发,
+        // 不恢复的话被控端通道会永久读不到数据(心跳/新会话都无法处理)。
+        if (!controller.config().isAutoRead()) {
+            controller.config().setAutoRead(true);
+        }
+        if (!controlled.config().isAutoRead()) {
+            controlled.config().setAutoRead(true);
+        }
         if (controller.isActive()) {
             if (stopType == CmdReqCapture.STOP_CAPTURE_BY_CONTROLLED) {
                 controller.writeAndFlush(new CmdResCapture(CmdResCapture.STOP_BYCONTROLLED));

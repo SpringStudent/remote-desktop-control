@@ -186,8 +186,8 @@ public class RemoteClient extends RemoteFrame {
             NettyUtils.updateDeviceCode(ctx.channel(), clientInfo.getDeviceCode());
             updateConnectionStatus(true);
         } else {
-            controller.handleCmd(cmd);
-            controlled.handleCmd(cmd);
+            controller.handleCmd(ctx.channel(), cmd);
+            controlled.handleCmd(ctx.channel(), cmd);
         }
     }
 
@@ -266,9 +266,9 @@ public class RemoteClient extends RemoteFrame {
         if (System.getProperty("robotEnabled") != null) {
             robotEnabled = Boolean.parseBoolean(System.getProperty("robotEnabled"));
         }
-        String serverIp = "121.40.28.112";
+        String serverIp = "192.168.3.38";
         Integer serverPort = 54321;
-        String clipboardServer = "http://121.40.28.112:12345/remote-desktop-control";
+        String clipboardServer = "http://192.168.3.38:12345/remote-desktop-control";
         String p2pServerIp = null;
         int p2pServerPort = 0;
         if (System.getProperty("configFile") != null) {

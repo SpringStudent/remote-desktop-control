@@ -94,7 +94,11 @@ public class NettyChannelManager {
     }
 
     public static Channel getControlledChannel(Channel controller) {
-        NettyChannelBrother channelBrother = channelBrotherMap.get(NettyUtils.getControllDeviceCode(controller));
+        String controlledCode = NettyUtils.getControllDeviceCode(controller);
+        if (controlledCode == null) {
+            return null;
+        }
+        NettyChannelBrother channelBrother = channelBrotherMap.get(controlledCode);
         if (channelBrother != null) {
             return channelBrother.getControlled();
         }

@@ -20,10 +20,7 @@ import javax.swing.*;
 import java.awt.*;
 import java.awt.event.ActionEvent;
 import java.awt.event.MouseEvent;
-import java.awt.geom.AffineTransform;
-import java.awt.image.AffineTransformOp;
 import java.awt.image.BufferedImage;
-import java.awt.image.ImagingOpException;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
@@ -31,9 +28,6 @@ import java.util.stream.Stream;
 import static io.github.springstudent.dekstop.client.utils.ImageUtilities.getOrCreateIcon;
 import static io.github.springstudent.dekstop.common.command.CmdKeyControl.KeyState.PRESSED;
 import static io.github.springstudent.dekstop.common.command.CmdKeyControl.KeyState.RELEASED;
-import static java.awt.image.BufferedImage.TYPE_BYTE_GRAY;
-import static java.awt.image.BufferedImage.TYPE_INT_ARGB_PRE;
-import static java.lang.Math.abs;
 import static java.lang.String.format;
 import static java.lang.String.valueOf;
 import static javax.swing.SwingConstants.HORIZONTAL;
@@ -137,7 +131,7 @@ public class RemoteController extends RemoteControll implements DeCompressorEngi
     }
 
     @Override
-    public void handleCmd(Cmd cmd) {
+    public void handleCmd(Channel channel, Cmd cmd) {
         if (cmd.getType().equals(CmdType.ResOpen)) {
             CmdResOpen cmdResOpen = (CmdResOpen) cmd;
             if (cmdResOpen.getCode() == CmdResOpen.OFFLINE) {
@@ -173,7 +167,7 @@ public class RemoteController extends RemoteControll implements DeCompressorEngi
                 showMessageDialog("密码错误", JOptionPane.ERROR_MESSAGE);
             }
         } else if (cmd.getType().equals(CmdType.Capture)) {
-            deCompressorEngine.handleCapture((CmdCapture) cmd);
+            deCompressorEngine.handleCapture((CmdCapture) cmd, channel);
             countReceivedBit(cmd);
         } else if (cmd.getType().equals(CmdType.ClipboardText) || cmd.getType().equals(CmdType.ClipboardTransfer)) {
             if (needSetClipboard(cmd)) {
@@ -216,36 +210,17 @@ public class RemoteController extends RemoteControll implements DeCompressorEngi
             prevWidth = image.getKey().getWidth();
             prevHeight = image.getKey().getHeight();
         }
-        if (remoteScreen.getFitToScreenActivated()) {
-            if (remoteScreen.getCanvas() == null) {
-                Log.debug(format("ComputeScaleFactors for w: %s h: %s", prevWidth, prevHeight));
-                remoteScreen.computeScaleFactors(prevWidth, prevHeight, remoteScreen.getKeepAspectRatioActivated());
-            }
-            // required as the canvas might have been reset if keepAspectRatio caused a resizing of the window
-            final Dimension canvasDimension = remoteScreen.getCanvas();
-            if (canvasDimension != null) {
-                remoteScreen.getScreenPannel().onCaptureUpdated(scaleImage(image.getKey(), canvasDimension.width, canvasDimension.height));
-            }
-        } else {
-            remoteScreen.getScreenPannel().onCaptureUpdated(image.getKey());
+        if (remoteScreen.getFitToScreenActivated() && remoteScreen.getCanvas() == null) {
+            Log.debug(format("ComputeScaleFactors for w: %s h: %s", prevWidth, prevHeight));
+            remoteScreen.computeScaleFactors(prevWidth, prevHeight, remoteScreen.getKeepAspectRatioActivated());
         }
+        // 缩放交给绘制阶段(CanvasPannel.paintComponent),这里不再每帧生成缩放临时图
+        remoteScreen.getScreenPannel().onCaptureUpdated(image.getKey());
         receivedTileCounter.add(capture.getDirtyTileCount(), cacheHits);
         skippedTileCounter.add(capture.getSkipped());
         mergedTileCounter.add(capture.getMerged());
         captureRateCounter.add(1);
         captureCompressionCounter.add(capture.getDirtyTileCount(), compressionRatio);
-    }
-
-    private BufferedImage scaleImage(BufferedImage image, int width, int height) {
-        RemoteScreen remoteScreen = RemoteClient.getRemoteClient().getRemoteScreen();
-        AffineTransform scaleTransform = AffineTransform.getScaleInstance(remoteScreen.getxFactor(), remoteScreen.getyFactor());
-        try {
-            AffineTransformOp bilinearScaleOp = new AffineTransformOp(scaleTransform, AffineTransformOp.TYPE_BILINEAR);
-            return bilinearScaleOp.filter(image, new BufferedImage(abs(width), abs(height), image.getType() == 0 ? TYPE_INT_ARGB_PRE : TYPE_BYTE_GRAY));
-        } catch (ImagingOpException e) {
-            Log.error(e.getMessage());
-            return image;
-        }
     }
 
     public Action createCaptureConfigurationAction() {
@@ -260,10 +235,10 @@ public class RemoteController extends RemoteControll implements DeCompressorEngi
 
                 final JLabel tickLbl = new JLabel("屏幕捕获间隔");
                 tickLbl.setToolTipText("屏幕捕获间隔");
-                final JSlider tickMillisSlider = new JSlider(HORIZONTAL, 30, 1000, captureEngineConfiguration.getCaptureTick());
+                final JSlider tickMillisSlider = new JSlider(HORIZONTAL, 10, 1000, captureEngineConfiguration.getCaptureTick());
                 final Properties tickLabelTable = new Properties();
                 JLabel actualTick = new JLabel(format("  %dms  ", tickMillisSlider.getValue()));
-                tickLabelTable.put(30, new JLabel("最小值"));
+                tickLabelTable.put(10, new JLabel("最小值"));
                 tickLabelTable.put(550, actualTick);
                 tickLabelTable.put(1000, new JLabel("最大值"));
                 tickMillisSlider.setLabelTable(tickLabelTable);

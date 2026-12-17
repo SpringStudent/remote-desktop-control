@@ -10,6 +10,7 @@ import javax.imageio.ImageIO;
 import java.awt.*;
 import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
+import java.awt.image.DataBufferInt;
 import java.io.ByteArrayInputStream;
 import java.nio.ByteBuffer;
 import java.util.concurrent.CompletableFuture;
@@ -34,6 +35,11 @@ public final class ScreenUtilities {
 
     private static byte[] gray;
 
+    /**
+     * 彩色抓屏结果复用的字节缓冲(4 字节/像素),避免每帧分配 8MB。
+     */
+    private static byte[] colorBytes;
+
     private ScreenUtilities() {
     }
 
@@ -44,6 +50,7 @@ public final class ScreenUtilities {
         sharedScreenSize = DEFAULT_SIZE;
         rgb = new int[sharedScreenSize.height * sharedScreenSize.width];
         gray = new byte[rgb.length];
+        colorBytes = new byte[rgb.length * 4];
         try {
             ROBOT = new Robot();
         } catch (AWTException ex) {
@@ -63,6 +70,7 @@ public final class ScreenUtilities {
         }
         rgb = new int[sharedScreenSize.height * sharedScreenSize.width];
         gray = new byte[rgb.length];
+        colorBytes = new byte[rgb.length * 4];
     }
 
     public static Rectangle getSharedScreenSize() {
@@ -88,15 +96,15 @@ public final class ScreenUtilities {
         return fullSize.getBounds();
     }
 
-    public static byte[] captureGray(Gray8Bits quantization) {
+    public static synchronized byte[] captureGray(Gray8Bits quantization) {
         return rgbToGray8(quantization, captureRGB(sharedScreenSize));
     }
 
-    public static byte[] captureColors() {
+    public static synchronized byte[] captureColors() {
         final int[] ints = captureRGB(sharedScreenSize);
-        ByteBuffer bb = ByteBuffer.allocate(4 * ints.length);
-        bb.asIntBuffer().put(ints);
-        return bb.array();
+        // 复用 colorBytes,避免每帧 ByteBuffer.allocate(8MB) + 拷贝
+        ByteBuffer.wrap(colorBytes).asIntBuffer().put(ints);
+        return colorBytes;
     }
 
 
@@ -104,7 +112,16 @@ public final class ScreenUtilities {
         BufferedImage image = ROBOT.createScreenCapture(bounds);
         final int imageHeight = min(image.getHeight(), bounds.height);
         final int imageWidth = min(image.getWidth(), bounds.width);
-        return image.getRGB(0, 0, imageWidth, imageHeight, null, 0, imageWidth);
+        // TYPE_INT_RGB 的抓屏结果可直接取内部 int[],省掉 getRGB 的逐像素转换与 8MB 新数组分配
+        if (imageWidth == image.getWidth() && imageHeight == image.getHeight()
+                && image.getType() == BufferedImage.TYPE_INT_RGB
+                && image.getRaster().getDataBuffer() instanceof DataBufferInt) {
+            final int[] data = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
+            if (data.length == imageWidth * imageHeight) {
+                return data;
+            }
+        }
+        return image.getRGB(0, 0, imageWidth, imageHeight, rgb, 0, imageWidth);
     }
 
     private static int[] captureRGB(Rectangle bounds) {
@@ -113,12 +130,12 @@ public final class ScreenUtilities {
                 CompletableFuture<RobotCaptureResponse> captureFuture = RemoteClient.getRemoteClient().sendRobotCapture();
                 RobotCaptureResponse response = captureFuture.get(1500, TimeUnit.MILLISECONDS);
                 if (response != null && response.getScreenBytes() != null) {
-                    try (ByteArrayInputStream bais = new ByteArrayInputStream(captureFuture.get().getScreenBytes())) {
+                    try (ByteArrayInputStream bais = new ByteArrayInputStream(response.getScreenBytes())) {
                         BufferedImage image = ImageIO.read(bais);
                         if (image != null) {
                             int width = Math.min(image.getWidth(), bounds.width);
                             int height = Math.min(image.getHeight(), bounds.height);
-                            return image.getRGB(0, 0, width, height, null, 0, width);
+                            return image.getRGB(0, 0, width, height, rgb, 0, width);
                         }
                     }
                 }

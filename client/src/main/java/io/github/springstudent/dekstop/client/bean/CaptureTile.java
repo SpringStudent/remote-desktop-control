@@ -5,7 +5,6 @@ import io.github.springstudent.dekstop.common.bean.MemByteBuffer;
 
 import java.util.Arrays;
 import java.util.zip.Adler32;
-import java.util.zip.Checksum;
 
 public class CaptureTile {
 	public static final CaptureTile MISSING = new CaptureTile();
@@ -92,10 +91,12 @@ public class CaptureTile {
 		this.fromCache = true;
 	}
 
+	private static final ThreadLocal<Adler32> ADLER32 = ThreadLocal.withInitial(Adler32::new);
+
 	public static long computeChecksum(byte[] data, int offset, int len) {
-		final Checksum checksum = new Adler32();
-		// final Checksum checksum = new CRC32(); -- more CPU - Adler32 seems
-		// quite good until now ...
+		// 复用线程内的 Adler32,避免每个瓦片都 new 一个(解压端每帧最多 2040 次)
+		final Adler32 checksum = ADLER32.get();
+		checksum.reset();
 		checksum.update(data, offset, len);
 		return checksum.getValue();
 	}
