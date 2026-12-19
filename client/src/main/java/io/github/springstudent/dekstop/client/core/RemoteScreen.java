@@ -162,12 +162,11 @@ public class RemoteScreen extends JFrame {
         // 压缩设置
         JMenuItem compressionConfigItem = new JMenuItem(RemoteClient.getRemoteClient().getController().createCompressionConfigurationAction());
 
-        // 菜单分组
+        // 菜单分组: 适配屏幕/保持宽高比/全屏为同一组
         this.optionsMenu = new JMenu("选项");
-        optionsMenu.add(fullScreenItem);
-        optionsMenu.addSeparator();
         optionsMenu.add(fitToScreenItem);
         optionsMenu.add(keepAspectRatioItem);
+        optionsMenu.add(fullScreenItem);
         optionsMenu.addSeparator();
         optionsMenu.add(sessionConfigItem);
         optionsMenu.add(compressionConfigItem);

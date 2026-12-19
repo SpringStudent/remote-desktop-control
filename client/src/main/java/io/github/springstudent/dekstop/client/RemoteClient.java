@@ -318,7 +318,7 @@ public class RemoteClient extends RemoteFrame {
                 Log.warn("Load config file error!", e);
             }
         }
-        RemoteClient remoteClient = new RemoteClient(serverIp, serverPort, clipboardServer, robotPort, robotEnabled, p2pServerIp, p2pServerPort);
+        RemoteClient remoteClient = new RemoteClient(serverIp, serverPort, clipboardServer, robotPort, robotEnabled, "192.168.3.38", 9876);
     }
 
 }
