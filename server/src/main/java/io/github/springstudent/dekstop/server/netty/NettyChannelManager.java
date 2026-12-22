@@ -124,6 +124,26 @@ public class NettyChannelManager {
         return channelBrother;
     }
 
+    /**
+     * 按被控端设备码原子解绑控制关系并通知双方停止会话。
+     *
+     * @return 实际解绑并发送了停止消息时返回 true
+     */
+    public static synchronized boolean unbindChannelBrother(byte stopType, String controlledCode) {
+        if (StrUtil.isEmpty(controlledCode)) {
+            return false;
+        }
+        NettyChannelBrother channelBrother = channelBrotherMap.get(controlledCode);
+        if (channelBrother == null) {
+            return false;
+        }
+        if (!channelBrotherMap.remove(controlledCode, channelBrother)) {
+            return false;
+        }
+        channelBrother.stopControl(stopType);
+        return true;
+    }
+
     public static Channel getControllerChannel(Channel controlled) {
         String deviceCode = NettyUtils.getDeviceCode(controlled);
         if (StrUtil.isEmpty(deviceCode)) {

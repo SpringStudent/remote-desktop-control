@@ -20,10 +20,21 @@ public class NettyChannelBrother {
      * 被控制端
      */
     private Channel controlled;
+    /**
+     * 本次控制会话开始时的流量基线,用于计算会话期间净增量
+     */
+    private final long controllerInboundBase;
+    private final long controllerOutboundBase;
+    private final long controlledInboundBase;
+    private final long controlledOutboundBase;
 
     public NettyChannelBrother(Channel controller, Channel controlled) {
         this.controller = controller;
         this.controlled = controlled;
+        this.controllerInboundBase = NettyTrafficHandler.getInboundBytes(controller);
+        this.controllerOutboundBase = NettyTrafficHandler.getOutboundBytes(controller);
+        this.controlledInboundBase = NettyTrafficHandler.getInboundBytes(controlled);
+        this.controlledOutboundBase = NettyTrafficHandler.getOutboundBytes(controlled);
     }
 
     public void startControl() {
@@ -78,6 +89,39 @@ public class NettyChannelBrother {
 
     public Channel getControlled() {
         return controlled;
+    }
+
+    /**
+     * 本次会话期间控制端发往服务端的字节数。
+     */
+    public long getControllerInboundBytes() {
+        return sessionDelta(NettyTrafficHandler.getInboundBytes(controller), controllerInboundBase);
+    }
+
+    /**
+     * 本次会话期间服务端发往控制端的字节数(主要为画面帧)。
+     */
+    public long getControllerOutboundBytes() {
+        return sessionDelta(NettyTrafficHandler.getOutboundBytes(controller), controllerOutboundBase);
+    }
+
+    /**
+     * 本次会话期间被控端发往服务端的字节数(主要为画面帧)。
+     */
+    public long getControlledInboundBytes() {
+        return sessionDelta(NettyTrafficHandler.getInboundBytes(controlled), controlledInboundBase);
+    }
+
+    /**
+     * 本次会话期间服务端发往被控端的字节数(主要为键鼠/剪贴板指令)。
+     */
+    public long getControlledOutboundBytes() {
+        return sessionDelta(NettyTrafficHandler.getOutboundBytes(controlled), controlledOutboundBase);
+    }
+
+    private static long sessionDelta(long current, long base) {
+        long delta = current - base;
+        return delta > 0 ? delta : 0L;
     }
 
 }

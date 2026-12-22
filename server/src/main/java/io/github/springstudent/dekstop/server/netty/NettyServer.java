@@ -58,6 +58,8 @@ public class NettyServer implements InitializingBean, DisposableBean {
                 .childHandler(new ChannelInitializer<SocketChannel>() {
                     @Override
                     protected void initChannel(SocketChannel socketChannel) throws Exception {
+                        // 流量统计放在最前端:入站统计解码前原始字节,出站统计编码后的 ByteBuf
+                        socketChannel.pipeline().addLast(new NettyTrafficHandler());
                         socketChannel.pipeline().addLast(new NettyDecoder());
                         socketChannel.pipeline().addLast(new NettyEncoder());
                         socketChannel.pipeline().addLast(new NettyIdleStateHandler());

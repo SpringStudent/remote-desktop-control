@@ -1,5 +1,36 @@
 # 修复记录
 
+## 在线设备流量监控（已完成 2026-12-22）
+
+- [x] 新增 `NettyTrafficHandler` 并挂在 Netty 管线最前端：入站统计解码前原始 ByteBuf 字节，出站统计编码后的 ByteBuf 字节，计数器用 Channel Attribute + LongAdder 按连接隔离
+- [x] `NettyChannelBrother` 创建时记录控制端/被控端收发字节基线，按会话计算增量；设备列表返回当前连接累计收发字节，重新绑定会话不会带入上一次会话流量
+- [x] `/web/info` 快照新增设备 `inboundBytes/outboundBytes` 与控制关系的 `controllerInboundBytes/controllerOutboundBytes/controlledInboundBytes/controlledOutboundBytes`
+- [x] 页面展示：控制关系卡片新增「本次会话流量」（被控端 → 控制端、控制端 → 被控端、合计），设备卡片新增「上行/下行」累计流量，深浅主题均适配，说明不含 HTTP 文件传输
+- [x] 验证：编译打包通过；模拟客户端绑定后发送 ReqPing 验证收发字节精确计数、设备累计值增长、解绑重绑后会话流量归零；深浅主题截图检查
+- [x] README.md / README_zh.md 补充功能表、管理页面说明与浅色主题截图 `z_dashboard.png`，移除「某些按键不生效/切换英语输入法」FAQ
+
+### Review
+
+- 流量统计仅覆盖 Netty 控制通道（画面帧、键鼠/剪贴板文本、心跳等），剪贴板文件 HTTP 分片上传/下载不在此 Handler 统计范围内，页面已标注。
+- 会话流量按发送端进入服务端的字节统计：被控端 → 控制端取 `controlledInboundBytes`（主要是画面帧），控制端 → 被控端取 `controllerInboundBytes`（主要控制指令）；出站字段也一并返回用于核对服务端转发量。
+- 计数器挂载在 Channel Attribute 上，通道断开后随连接回收，不在服务端全局 Map 中保留历史对象。
+
+## 在线设备与控制关系监控页面（已完成 2026-12-22）
+
+- [x] 后端新增安全快照接口：在线设备（设备码/IP/系统/屏幕数/角色/最近心跳）与控制关系，不返回密码或 Netty Channel 对象
+- [x] 修复 `/web/info` 直接序列化 Channel 的问题，并修正断开接口返回值（线程安全按设备码解绑）
+- [x] 新增 `server/src/main/resources/static/index.html`：统计概览、控制关系卡片、在线设备卡片、搜索筛选、自动刷新与断开控制
+- [x] 页面支持深色/浅色主题切换：`localStorage` 记忆、跨标签页同步，浅色主题完整配色适配
+- [x] 编译并校验静态页面脚本
+
+### Review
+
+- 页面地址：`http://<服务器>:12345/remote-desktop-control/`；静态资源放在 Maven 标准目录 `server/src/main/resources/static/`。
+- `/web/info` 旧实现直接返回 Netty `Channel` 与 `NettyChannelBrother`，Jackson 无法安全序列化且可能暴露内部对象；现改为在 `synchronized (NettyChannelManager.class)` 内生成 `OverviewView` 纯数据快照，保证角色与关系一致，密码字段不下发。
+- `unbindChannelBrother/{controlledDeviceCode}` 旧实现返回 `NettyChannelBrother`（序列化同样有问题），现返回 `{controlledCode, unbound}`；管理类新增按设备码原子解绑重载，避免取到旧关系后误断新建会话。
+- 前端零外部依赖、相对上下文路径请求；未获取到设备时区分「无在线设备」与「请求失败」，连接中断时保留上次数据并提示自动重试。
+- 验证：`mvn -B -q -DskipTests package` 成功；临时端口启动服务并用 3 个模拟设备验证在线列表/绑定/HTTP 解绑/断线清理与静态页访问；Chrome 无头截图确认 5 台设备、2 条控制关系布局正常。
+
 ## 定时器/Swing 线程/全屏鼠标配对/JNA 资源释放修复（已完成 2026-12-22）
 
 - [x] `RemoteScreen` 输入法状态刷新 Timer 保存引用，`close()` 停止、`launch()` 按需重启，避免窗口销毁后定时器继续持有 Frame

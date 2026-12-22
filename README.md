@@ -4,7 +4,8 @@
 
 A **Java** / **Netty** based remote desktop control application with real-time screen sharing
 and remote input. Built on the client-server-client relay model, with automatic P2P direct
-connection for LAN scenarios.
+connection for LAN scenarios. Includes a built-in web dashboard for monitoring online devices,
+active control sessions and per-session Netty traffic.
 
 Based on [Dayon](https://github.com/RetGal/Dayon) — a remote desktop assistant.
 Re-architected into a client-server-client relay model with P2P direct connection support.
@@ -23,6 +24,7 @@ Re-architected into a client-server-client relay model with P2P direct connectio
 | 5 | **Multi-monitor** | Select and switch between different screens |
 | 6 | **LAN P2P Direct** | Screen data & input bypass the relay server on LAN; transparent auto-fallback to relay on failure |
 | 7 | **Zstd Compression** | Configurable level 1–9; level 1 for LAN, higher for WAN |
+| 8 | **Web Dashboard** | Built-in monitoring page: online devices, control relations, Netty traffic, session disconnect, dark/light theme |
 
 ## Architecture
 
@@ -75,6 +77,29 @@ Re-architected into a client-server-client relay model with P2P direct connectio
 ### Settings
 
 ![capture settings](z_screen_setting.png)  ![compress settings](z_compress_setting.png)  ![clipboard](z_clipboard.png)
+
+### Web Dashboard
+
+![dashboard](z_dashboard.png)
+
+## Web Dashboard
+
+After starting the server, open `http://<server-ip>:12345/remote-desktop-control/`.
+
+| Feature | Description |
+|---------|-------------|
+| **Online devices** | Device code, IP, OS, screen count, last heartbeat and current role |
+| **Control relations** | Controller → controlled session cards with copyable device codes and a **Disconnect** action |
+| **Traffic monitoring** | Netty traffic per device (uplink / downlink bytes since connect) and per session (controlled → controller, controller → controlled, total) |
+| **Search & filter** | Search by device code, IP or OS; filter by controller / controlled / idle |
+| **Auto refresh** | 2 s / 5 s / 10 s intervals or disabled, plus manual refresh |
+| **Theme** | Dark / light toggle persisted in `localStorage` |
+
+Traffic is counted by `NettyTrafficHandler` at the head of the Netty pipeline: raw bytes before
+decoding on inbound, encoded `ByteBuf` on outbound. Only the Netty control channel is counted;
+clipboard file uploads/downloads over HTTP are not included. The page reads snapshots from
+`GET /remote-desktop-control/web/info` and disconnects a session via
+`GET /remote-desktop-control/web/unbindChannelBrother/{controlledDeviceCode}`.
 
 ## Environment
 
@@ -149,13 +174,6 @@ java -DconfigFile=/path/to/config.properties -jar client/target/RemoteClient.jar
 
 Run both the controller and the controlled client **as Administrator**. Some applications
 on the controlled side cannot be manipulated without elevated privileges.
-</details>
-
-<details>
-<summary><b>Why are some keys not working correctly?</b></summary>
-
-Set the input language preference on the controller to **"English (United States)"** for
-the best control experience.
 </details>
 
 <details>
