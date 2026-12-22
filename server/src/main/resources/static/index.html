@@ -1743,9 +1743,9 @@
             <label class="refresh-control" for="refreshSelect">
                 <span>自动刷新</span>
                 <select id="refreshSelect">
-                    <option value="2000">2 秒</option>
-                    <option value="5000" selected>5 秒</option>
-                    <option value="10000">10 秒</option>
+                    <option value="1000">1 秒</option>
+                    <option value="2000" selected>2 秒</option>
+                    <option value="5000">5 秒</option>
                     <option value="0">关闭</option>
                 </select>
             </label>
@@ -1813,7 +1813,7 @@
                     最近刷新
                 </div>
                 <div class="stat-value time" id="statUpdated">--:--:--</div>
-                <div class="stat-sub" id="refreshSub">每 5 秒自动刷新</div>
+                <div class="stat-sub" id="refreshSub">每 2 秒自动刷新</div>
             </div>
         </section>
 
@@ -1829,7 +1829,7 @@
                         </span>
                         控制关系
                     </h2>
-                    <p class="panel-desc">实时展示「控制端 → 被控端」的远程控制会话与本次会话 Netty 流量，可查看连接双方并断开指定会话。</p>
+                    <p class="panel-desc">实时展示「控制端 → 被控端」的远程控制会话与实时 Netty 速率，可查看连接双方并断开指定会话。</p>
                 </div>
                 <span class="count-chip" id="relationCount">0 个会话</span>
             </div>
@@ -1848,7 +1848,7 @@
                         </span>
                         在线设备
                     </h2>
-                    <p class="panel-desc">当前已注册并保持连接的客户端，包含系统、屏幕数量、最近心跳与当前连接累计的 Netty 收发流量。</p>
+                    <p class="panel-desc">当前已注册并保持连接的客户端，包含系统、屏幕数量、最近心跳与当前实时 Netty 收发速率。</p>
                 </div>
                 <span class="count-chip" id="deviceCount">0 台</span>
             </div>
@@ -1875,7 +1875,7 @@
 
     <footer class="footer">
         <span>远程桌面控制 · 在线设备监控</span>
-        <span>数据来源：服务端实时连接快照与 Netty 流量统计（不含 HTTP 文件传输）</span>
+        <span>数据来源：服务端实时连接快照与 Netty 实时速率统计（每秒采样，不含 HTTP 文件传输）</span>
     </footer>
 </div>
 
@@ -1949,7 +1949,7 @@
         loaded: false,
         loading: false,
         error: null,
-        interval: 5000,
+        interval: 2000,
         timer: null,
         filter: 'all',
         query: '',
@@ -2028,6 +2028,14 @@
         return value.toFixed(digits) + ' ' + units[unitIndex];
     }
 
+    function formatRate(bytesPerSecond) {
+        var value = Number(bytesPerSecond);
+        if (!Number.isFinite(value) || value <= 0) {
+            return '0 B/s';
+        }
+        return formatBytes(value) + '/s';
+    }
+
     function unwrap(payload) {
         if (payload && typeof payload === 'object' && Object.prototype.hasOwnProperty.call(payload, 'code') && Object.prototype.hasOwnProperty.call(payload, 'result')) {
             if (Number(payload.code) !== 200) {
@@ -2090,8 +2098,8 @@
             peerDeviceCode: asText(item.peerDeviceCode) || null,
             lastActiveTime: asNumber(item.lastActiveTime),
             writable: item.writable !== false,
-            inboundBytes: Math.max(0, asNumber(item.inboundBytes) || 0),
-            outboundBytes: Math.max(0, asNumber(item.outboundBytes) || 0)
+            inboundRate: Math.max(0, asNumber(item.inboundRate) || 0),
+            outboundRate: Math.max(0, asNumber(item.outboundRate) || 0)
         };
     }
 
@@ -2105,10 +2113,10 @@
             controlledIp: asText(item.controlledIp) || '未知地址',
             controlledOsName: asText(item.controlledOsName) || '未知系统',
             controlledScreenNum: asNumber(item.controlledScreenNum),
-            controllerInboundBytes: Math.max(0, asNumber(item.controllerInboundBytes) || 0),
-            controllerOutboundBytes: Math.max(0, asNumber(item.controllerOutboundBytes) || 0),
-            controlledInboundBytes: Math.max(0, asNumber(item.controlledInboundBytes) || 0),
-            controlledOutboundBytes: Math.max(0, asNumber(item.controlledOutboundBytes) || 0)
+            controllerInboundRate: Math.max(0, asNumber(item.controllerInboundRate) || 0),
+            controllerOutboundRate: Math.max(0, asNumber(item.controllerOutboundRate) || 0),
+            controlledInboundRate: Math.max(0, asNumber(item.controlledInboundRate) || 0),
+            controlledOutboundRate: Math.max(0, asNumber(item.controlledOutboundRate) || 0)
         };
     }
 
@@ -2167,15 +2175,15 @@
     }
 
     function trafficRowHtml(relation) {
-        var toController = relation.controlledInboundBytes;
-        var toControlled = relation.controllerInboundBytes;
+        var toController = relation.controlledInboundRate;
+        var toControlled = relation.controllerInboundRate;
         var total = toController + toControlled;
         return '<div class="traffic-row">' +
-            '<div class="traffic-title">' + ICONS.activity + '本次会话流量</div>' +
+            '<div class="traffic-title">' + ICONS.activity + '实时速率</div>' +
             '<div class="traffic-items">' +
-                '<span class="traffic-item" title="本次会话期间被控端发往服务端的原始字节数（主要为画面帧）"><span class="traffic-arrow left" aria-hidden="true">←</span>被控端 → 控制端<strong>' + esc(formatBytes(toController)) + '</strong></span>' +
-                '<span class="traffic-item" title="本次会话期间控制端发往服务端的原始字节数（主要为键鼠等控制指令）"><span class="traffic-arrow right" aria-hidden="true">→</span>控制端 → 被控端<strong>' + esc(formatBytes(toControlled)) + '</strong></span>' +
-                '<span class="traffic-total" title="本次会话双向原始字节数之和（按发送端进入服务端的字节统计，不含 HTTP 文件传输）">合计<strong>' + esc(formatBytes(total)) + '</strong></span>' +
+                '<span class="traffic-item" title="被控端发往服务端的实时速率（字节/秒，主要为画面帧）"><span class="traffic-arrow left" aria-hidden="true">←</span>被控端 → 控制端<strong>' + esc(formatRate(toController)) + '</strong></span>' +
+                '<span class="traffic-item" title="控制端发往服务端的实时速率（字节/秒，主要为键鼠等控制指令）"><span class="traffic-arrow right" aria-hidden="true">→</span>控制端 → 被控端<strong>' + esc(formatRate(toControlled)) + '</strong></span>' +
+                '<span class="traffic-total" title="本次会话双向实时速率之和（不含 HTTP 文件传输）">合计<strong>' + esc(formatRate(total)) + '</strong></span>' +
             '</div>' +
         '</div>';
     }
@@ -2265,9 +2273,9 @@
                 '<div class="meta-item"><dt>屏幕</dt><dd>' + esc(screenText) + '</dd></div>' +
                 '<div class="meta-item"><dt>最近心跳</dt><dd>' + esc(heartbeatText) + '</dd></div>' +
             '</dl>' +
-            '<div class="device-traffic" title="当前连接累计 Netty 通道流量（不含 HTTP 文件传输）">' +
-                '<span class="traffic-item" title="设备发往服务端的累计原始字节数"><span class="traffic-arrow up" aria-hidden="true">↑</span>上行<strong>' + esc(formatBytes(device.inboundBytes)) + '</strong></span>' +
-                '<span class="traffic-item" title="服务端发往设备的累计原始字节数"><span class="traffic-arrow down" aria-hidden="true">↓</span>下行<strong>' + esc(formatBytes(device.outboundBytes)) + '</strong></span>' +
+            '<div class="device-traffic" title="实时 Netty 通道速率（不含 HTTP 文件传输）">' +
+                '<span class="traffic-item" title="实时上行速率：设备 → 服务端"><span class="traffic-arrow up" aria-hidden="true">↑</span>上行<strong>' + esc(formatRate(device.inboundRate)) + '</strong></span>' +
+                '<span class="traffic-item" title="实时下行速率：服务端 → 设备"><span class="traffic-arrow down" aria-hidden="true">↓</span>下行<strong>' + esc(formatRate(device.outboundRate)) + '</strong></span>' +
             '</div>' +
             '<div class="device-foot">' + footHtml + '</div>' +
         '</article>';
@@ -2551,7 +2559,7 @@
 
     els.refreshSelect.addEventListener('change', function () {
         var value = Number(els.refreshSelect.value);
-        state.interval = Number.isFinite(value) ? value : 5000;
+        state.interval = Number.isFinite(value) ? value : 2000;
         renderStats();
         scheduleNext();
     });
@@ -2583,7 +2591,7 @@
 
     applyTheme(currentTheme(), false);
     var initialValue = Number(els.refreshSelect.value);
-    state.interval = Number.isFinite(initialValue) ? initialValue : 5000;
+    state.interval = Number.isFinite(initialValue) ? initialValue : 2000;
     renderAll();
     manualRefresh();
 })();

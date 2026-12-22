@@ -31,14 +31,14 @@ public class DeviceView {
     private boolean writable;
 
     /**
-     * 当前连接累计接收字节数(设备 -> 服务端)。
+     * 当前实时接收速率(字节/秒,设备 -> 服务端)。
      */
-    private long inboundBytes;
+    private long inboundRate;
 
     /**
-     * 当前连接累计发送字节数(服务端 -> 设备)。
+     * 当前实时发送速率(字节/秒,服务端 -> 设备)。
      */
-    private long outboundBytes;
+    private long outboundRate;
 
     public String getDeviceCode() {
         return deviceCode;
@@ -104,20 +104,20 @@ public class DeviceView {
         this.writable = writable;
     }
 
-    public long getInboundBytes() {
-        return inboundBytes;
+    public long getInboundRate() {
+        return inboundRate;
     }
 
-    public void setInboundBytes(long inboundBytes) {
-        this.inboundBytes = inboundBytes;
+    public void setInboundRate(long inboundRate) {
+        this.inboundRate = inboundRate;
     }
 
-    public long getOutboundBytes() {
-        return outboundBytes;
+    public long getOutboundRate() {
+        return outboundRate;
     }
 
-    public void setOutboundBytes(long outboundBytes) {
-        this.outboundBytes = outboundBytes;
+    public void setOutboundRate(long outboundRate) {
+        this.outboundRate = outboundRate;
     }
 
 }

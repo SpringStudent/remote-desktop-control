@@ -22,24 +22,24 @@ public class ControlRelationView {
     private Integer controlledScreenNum;
 
     /**
-     * 本次会话期间控制端发往服务端的字节数(客户端 -> 服务端)。
+     * 控制端当前实时上行速率(字节/秒,控制端 -> 服务端)。
      */
-    private long controllerInboundBytes;
+    private long controllerInboundRate;
 
     /**
-     * 本次会话期间服务端发往控制端的字节数(服务端 -> 客户端)。
+     * 控制端当前实时下行速率(字节/秒,服务端 -> 控制端,主要为画面帧)。
      */
-    private long controllerOutboundBytes;
+    private long controllerOutboundRate;
 
     /**
-     * 本次会话期间被控端发往服务端的字节数(客户端 -> 服务端)。
+     * 被控端当前实时上行速率(字节/秒,被控端 -> 服务端,主要为画面帧)。
      */
-    private long controlledInboundBytes;
+    private long controlledInboundRate;
 
     /**
-     * 本次会话期间服务端发往被控端的字节数(服务端 -> 客户端)。
+     * 被控端当前实时下行速率(字节/秒,服务端 -> 被控端,主要为控制指令)。
      */
-    private long controlledOutboundBytes;
+    private long controlledOutboundRate;
 
     public String getControllerCode() {
         return controllerCode;
@@ -105,36 +105,36 @@ public class ControlRelationView {
         this.controlledScreenNum = controlledScreenNum;
     }
 
-    public long getControllerInboundBytes() {
-        return controllerInboundBytes;
+    public long getControllerInboundRate() {
+        return controllerInboundRate;
     }
 
-    public void setControllerInboundBytes(long controllerInboundBytes) {
-        this.controllerInboundBytes = controllerInboundBytes;
+    public void setControllerInboundRate(long controllerInboundRate) {
+        this.controllerInboundRate = controllerInboundRate;
     }
 
-    public long getControllerOutboundBytes() {
-        return controllerOutboundBytes;
+    public long getControllerOutboundRate() {
+        return controllerOutboundRate;
     }
 
-    public void setControllerOutboundBytes(long controllerOutboundBytes) {
-        this.controllerOutboundBytes = controllerOutboundBytes;
+    public void setControllerOutboundRate(long controllerOutboundRate) {
+        this.controllerOutboundRate = controllerOutboundRate;
     }
 
-    public long getControlledInboundBytes() {
-        return controlledInboundBytes;
+    public long getControlledInboundRate() {
+        return controlledInboundRate;
     }
 
-    public void setControlledInboundBytes(long controlledInboundBytes) {
-        this.controlledInboundBytes = controlledInboundBytes;
+    public void setControlledInboundRate(long controlledInboundRate) {
+        this.controlledInboundRate = controlledInboundRate;
     }
 
-    public long getControlledOutboundBytes() {
-        return controlledOutboundBytes;
+    public long getControlledOutboundRate() {
+        return controlledOutboundRate;
     }
 
-    public void setControlledOutboundBytes(long controlledOutboundBytes) {
-        this.controlledOutboundBytes = controlledOutboundBytes;
+    public void setControlledOutboundRate(long controlledOutboundRate) {
+        this.controlledOutboundRate = controlledOutboundRate;
     }
 
 }

@@ -53,6 +53,29 @@ public class NettyTrafficHandler extends ChannelDuplexHandler {
         return channel == null ? 0L : getOrCreateCounter(channel).outbound();
     }
 
+    /**
+     * 采样通道当前实时速率(字节/秒),由定时任务每秒调用一次。
+     */
+    public static void sample(Channel channel, long now) {
+        if (channel != null && channel.isActive()) {
+            getOrCreateCounter(channel).sample(now);
+        }
+    }
+
+    /**
+     * 通道当前实时接收速率(字节/秒,客户端 -> 服务端)。
+     */
+    public static long getInboundRate(Channel channel) {
+        return channel == null ? 0L : getOrCreateCounter(channel).inboundRate();
+    }
+
+    /**
+     * 通道当前实时发送速率(字节/秒,服务端 -> 客户端)。
+     */
+    public static long getOutboundRate(Channel channel) {
+        return channel == null ? 0L : getOrCreateCounter(channel).outboundRate();
+    }
+
     private static TrafficCounter getOrCreateCounter(Channel channel) {
         Attribute<TrafficCounter> attribute = channel.attr(ATTR_TRAFFIC_COUNTER);
         TrafficCounter counter = attribute.get();
@@ -68,9 +91,21 @@ public class NettyTrafficHandler extends ChannelDuplexHandler {
 
     private static final class TrafficCounter {
 
+        private static final long MIN_SAMPLE_INTERVAL_MILLS = 250L;
+
         private final LongAdder inbound = new LongAdder();
 
         private final LongAdder outbound = new LongAdder();
+
+        private long lastSampleTime;
+
+        private long lastInboundTotal;
+
+        private long lastOutboundTotal;
+
+        private volatile long inboundRate;
+
+        private volatile long outboundRate;
 
         private void addInbound(long bytes) {
             if (bytes > 0) {
@@ -90,6 +125,39 @@ public class NettyTrafficHandler extends ChannelDuplexHandler {
 
         private long outbound() {
             return outbound.sum();
+        }
+
+        private long inboundRate() {
+            return inboundRate;
+        }
+
+        private long outboundRate() {
+            return outboundRate;
+        }
+
+        /**
+         * 按距上次采样的时间差计算平均速率(字节/秒),采样间隔过短时跳过。
+         */
+        private synchronized void sample(long now) {
+            long inboundTotal = inbound.sum();
+            long outboundTotal = outbound.sum();
+            if (lastSampleTime == 0L) {
+                lastSampleTime = now;
+                lastInboundTotal = inboundTotal;
+                lastOutboundTotal = outboundTotal;
+                return;
+            }
+            long elapsed = now - lastSampleTime;
+            if (elapsed < MIN_SAMPLE_INTERVAL_MILLS) {
+                return;
+            }
+            long inboundDelta = inboundTotal - lastInboundTotal;
+            long outboundDelta = outboundTotal - lastOutboundTotal;
+            inboundRate = inboundDelta > 0 ? inboundDelta * 1000L / elapsed : 0L;
+            outboundRate = outboundDelta > 0 ? outboundDelta * 1000L / elapsed : 0L;
+            lastSampleTime = now;
+            lastInboundTotal = inboundTotal;
+            lastOutboundTotal = outboundTotal;
         }
     }
 }

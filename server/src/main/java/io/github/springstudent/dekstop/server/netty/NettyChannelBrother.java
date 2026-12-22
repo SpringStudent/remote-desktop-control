@@ -20,21 +20,10 @@ public class NettyChannelBrother {
      * 被控制端
      */
     private Channel controlled;
-    /**
-     * 本次控制会话开始时的流量基线,用于计算会话期间净增量
-     */
-    private final long controllerInboundBase;
-    private final long controllerOutboundBase;
-    private final long controlledInboundBase;
-    private final long controlledOutboundBase;
 
     public NettyChannelBrother(Channel controller, Channel controlled) {
         this.controller = controller;
         this.controlled = controlled;
-        this.controllerInboundBase = NettyTrafficHandler.getInboundBytes(controller);
-        this.controllerOutboundBase = NettyTrafficHandler.getOutboundBytes(controller);
-        this.controlledInboundBase = NettyTrafficHandler.getInboundBytes(controlled);
-        this.controlledOutboundBase = NettyTrafficHandler.getOutboundBytes(controlled);
     }
 
     public void startControl() {
@@ -92,36 +81,31 @@ public class NettyChannelBrother {
     }
 
     /**
-     * 本次会话期间控制端发往服务端的字节数。
+     * 控制端当前实时上行速率(字节/秒,控制端 -> 服务端)。
      */
-    public long getControllerInboundBytes() {
-        return sessionDelta(NettyTrafficHandler.getInboundBytes(controller), controllerInboundBase);
+    public long getControllerInboundRate() {
+        return NettyTrafficHandler.getInboundRate(controller);
     }
 
     /**
-     * 本次会话期间服务端发往控制端的字节数(主要为画面帧)。
+     * 控制端当前实时下行速率(字节/秒,服务端 -> 控制端,主要为画面帧)。
      */
-    public long getControllerOutboundBytes() {
-        return sessionDelta(NettyTrafficHandler.getOutboundBytes(controller), controllerOutboundBase);
+    public long getControllerOutboundRate() {
+        return NettyTrafficHandler.getOutboundRate(controller);
     }
 
     /**
-     * 本次会话期间被控端发往服务端的字节数(主要为画面帧)。
+     * 被控端当前实时上行速率(字节/秒,被控端 -> 服务端,主要为画面帧)。
      */
-    public long getControlledInboundBytes() {
-        return sessionDelta(NettyTrafficHandler.getInboundBytes(controlled), controlledInboundBase);
+    public long getControlledInboundRate() {
+        return NettyTrafficHandler.getInboundRate(controlled);
     }
 
     /**
-     * 本次会话期间服务端发往被控端的字节数(主要为键鼠/剪贴板指令)。
+     * 被控端当前实时下行速率(字节/秒,服务端 -> 被控端,主要为键鼠/剪贴板指令)。
      */
-    public long getControlledOutboundBytes() {
-        return sessionDelta(NettyTrafficHandler.getOutboundBytes(controlled), controlledOutboundBase);
-    }
-
-    private static long sessionDelta(long current, long base) {
-        long delta = current - base;
-        return delta > 0 ? delta : 0L;
+    public long getControlledOutboundRate() {
+        return NettyTrafficHandler.getOutboundRate(controlled);
     }
 
 }

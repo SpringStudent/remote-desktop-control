@@ -64,10 +64,10 @@ public class WebController {
                 relation.setControlledIp(resolveIp(controlled));
                 relation.setControlledOsName(cliString(controlled, "osName"));
                 relation.setControlledScreenNum(cliScreenNum(controlled));
-                relation.setControllerInboundBytes(channelBrother.getControllerInboundBytes());
-                relation.setControllerOutboundBytes(channelBrother.getControllerOutboundBytes());
-                relation.setControlledInboundBytes(channelBrother.getControlledInboundBytes());
-                relation.setControlledOutboundBytes(channelBrother.getControlledOutboundBytes());
+                relation.setControllerInboundRate(channelBrother.getControllerInboundRate());
+                relation.setControllerOutboundRate(channelBrother.getControllerOutboundRate());
+                relation.setControlledInboundRate(channelBrother.getControlledInboundRate());
+                relation.setControlledOutboundRate(channelBrother.getControlledOutboundRate());
                 overview.getRelations().add(relation);
                 controlledToController.put(controlledCode, controllerCode);
                 controllerToControlled.put(controllerCode, controlledCode);
@@ -100,8 +100,8 @@ public class WebController {
                 device.setPeerDeviceCode(peerDeviceCode);
                 device.setLastActiveTime(NettyUtils.getReaderTime(channel));
                 device.setWritable(channel.isWritable());
-                device.setInboundBytes(NettyTrafficHandler.getInboundBytes(channel));
-                device.setOutboundBytes(NettyTrafficHandler.getOutboundBytes(channel));
+                device.setInboundRate(NettyTrafficHandler.getInboundRate(channel));
+                device.setOutboundRate(NettyTrafficHandler.getOutboundRate(channel));
                 overview.getDevices().add(device);
             }
             overview.setServerTime(System.currentTimeMillis());

@@ -1,18 +1,19 @@
 # 修复记录
 
-## 在线设备流量监控（已完成 2026-12-22）
+## 在线设备实时速率监控（已完成 2026-12-22）
 
 - [x] 新增 `NettyTrafficHandler` 并挂在 Netty 管线最前端：入站统计解码前原始 ByteBuf 字节，出站统计编码后的 ByteBuf 字节，计数器用 Channel Attribute + LongAdder 按连接隔离
-- [x] `NettyChannelBrother` 创建时记录控制端/被控端收发字节基线，按会话计算增量；设备列表返回当前连接累计收发字节，重新绑定会话不会带入上一次会话流量
-- [x] `/web/info` 快照新增设备 `inboundBytes/outboundBytes` 与控制关系的 `controllerInboundBytes/controllerOutboundBytes/controlledInboundBytes/controlledOutboundBytes`
-- [x] 页面展示：控制关系卡片新增「本次会话流量」（被控端 → 控制端、控制端 → 被控端、合计），设备卡片新增「上行/下行」累计流量，深浅主题均适配，说明不含 HTTP 文件传输
-- [x] 验证：编译打包通过；模拟客户端绑定后发送 ReqPing 验证收发字节精确计数、设备累计值增长、解绑重绑后会话流量归零；深浅主题截图检查
+- [x] 新增 `NettyTrafficSampler` 定时任务每秒采样各在线通道，按采样间隔计算实时速率（字节/秒），空闲后速率回落为 0
+- [x] `/web/info` 快照新增设备 `inboundRate/outboundRate` 与控制关系的 `controllerInboundRate/controllerOutboundRate/controlledInboundRate/controlledOutboundRate`（不再返回累计字节）
+- [x] 页面展示：控制关系卡片为「实时速率」（被控端 → 控制端、控制端 → 被控端、合计），设备卡片为实时「上行/下行」速率，深浅主题均适配，说明不含 HTTP 文件传输
+- [x] 验证：编译打包通过；模拟客户端持续发送 ReqPing 验证有流量时速率 > 0、停止流量约 2 秒后速率回落为 0；浅色主题截图与 README 已同步
 - [x] README.md / README_zh.md 补充功能表、管理页面说明与浅色主题截图 `z_dashboard.png`，移除「某些按键不生效/切换英语输入法」FAQ
+- [x] 页面自动刷新间隔调整为 1 秒 / 2 秒 / 5 秒（默认 2 秒，保留关闭），README 与截图同步
 
 ### Review
 
 - 流量统计仅覆盖 Netty 控制通道（画面帧、键鼠/剪贴板文本、心跳等），剪贴板文件 HTTP 分片上传/下载不在此 Handler 统计范围内，页面已标注。
-- 会话流量按发送端进入服务端的字节统计：被控端 → 控制端取 `controlledInboundBytes`（主要是画面帧），控制端 → 被控端取 `controllerInboundBytes`（主要控制指令）；出站字段也一并返回用于核对服务端转发量。
+- 实时速率按发送端上行统计：被控端 → 控制端取 `controlledInboundRate`（主要是画面帧），控制端 → 被控端取 `controllerInboundRate`（主要控制指令）；出站速率也一并返回用于核对服务端转发速率。
 - 计数器挂载在 Channel Attribute 上，通道断开后随连接回收，不在服务端全局 Map 中保留历史对象。
 
 ## 在线设备与控制关系监控页面（已完成 2026-12-22）

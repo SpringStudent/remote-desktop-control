@@ -24,7 +24,7 @@ Re-architected into a client-server-client relay model with P2P direct connectio
 | 5 | **Multi-monitor** | Select and switch between different screens |
 | 6 | **LAN P2P Direct** | Screen data & input bypass the relay server on LAN; transparent auto-fallback to relay on failure |
 | 7 | **Zstd Compression** | Configurable level 1–9; level 1 for LAN, higher for WAN |
-| 8 | **Web Dashboard** | Built-in monitoring page: online devices, control relations, Netty traffic, session disconnect, dark/light theme |
+| 8 | **Web Dashboard** | Built-in monitoring page: online devices, control relations, real-time Netty rates, session disconnect, dark/light theme |
 
 ## Architecture
 
@@ -90,16 +90,17 @@ After starting the server, open `http://<server-ip>:12345/remote-desktop-control
 |---------|-------------|
 | **Online devices** | Device code, IP, OS, screen count, last heartbeat and current role |
 | **Control relations** | Controller → controlled session cards with copyable device codes and a **Disconnect** action |
-| **Traffic monitoring** | Netty traffic per device (uplink / downlink bytes since connect) and per session (controlled → controller, controller → controlled, total) |
+| **Traffic monitoring** | Real-time Netty rates (bytes/sec) per device (uplink / downlink) and per session (controlled → controller, controller → controlled, total) |
 | **Search & filter** | Search by device code, IP or OS; filter by controller / controlled / idle |
-| **Auto refresh** | 2 s / 5 s / 10 s intervals or disabled, plus manual refresh |
+| **Auto refresh** | 1 s / 2 s / 5 s intervals (default 2 s) or disabled, plus manual refresh |
 | **Theme** | Dark / light toggle persisted in `localStorage` |
 
 Traffic is counted by `NettyTrafficHandler` at the head of the Netty pipeline: raw bytes before
-decoding on inbound, encoded `ByteBuf` on outbound. Only the Netty control channel is counted;
-clipboard file uploads/downloads over HTTP are not included. The page reads snapshots from
-`GET /remote-desktop-control/web/info` and disconnects a session via
-`GET /remote-desktop-control/web/unbindChannelBrother/{controlledDeviceCode}`.
+decoding on inbound, encoded `ByteBuf` on outbound. `NettyTrafficSampler` samples every channel
+once per second to expose current upload/download rates (bytes/sec, dropping back to 0 when idle).
+Only the Netty control channel is counted; clipboard file uploads/downloads over HTTP are not
+included. The page reads snapshots from `GET /remote-desktop-control/web/info` and disconnects a
+session via `GET /remote-desktop-control/web/unbindChannelBrother/{controlledDeviceCode}`.
 
 ## Environment
 
