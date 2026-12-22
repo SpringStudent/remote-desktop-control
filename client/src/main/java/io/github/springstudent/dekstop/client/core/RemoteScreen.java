@@ -18,6 +18,8 @@ import java.awt.im.InputContext;
 import java.awt.image.BufferedImage;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -62,7 +64,11 @@ public class RemoteScreen extends JFrame {
     private int fitImageHeight;
     private int fitImageOffsetX;
     private int fitImageOffsetY;
-    private boolean mousePressedInImage;
+    /**
+     * 当前已在远端触发按下且尚未释放的鼠标按钮,用于在窗口/全屏布局变化导致留边重算时
+     * 仍能正确配对拖动/抬起事件,避免远端鼠标卡在按下状态。
+     */
+    private final Set<Integer> forwardedMouseButtons = new HashSet<>();
 
     private StatusBar statusBar;
     private volatile Dimension canvas;
@@ -72,6 +78,11 @@ public class RemoteScreen extends JFrame {
     private JScrollPane screenPanelWrapper;
 
     private Timer sessionTimer;
+
+    /**
+     * 键盘布局状态刷新定时器:随会话窗口关闭停止,避免 dispose 后继续持有 Frame 引用。
+     */
+    private Timer inputLocaleTimer;
 
     private JButton reqClipboardButton;
 
@@ -369,7 +380,23 @@ public class RemoteScreen extends JFrame {
         add(statusBar, BorderLayout.SOUTH);
         this.statusBar = statusBar;
         updateInputLocale();
-        new Timer(5000, e -> updateInputLocale()).start();
+        startInputLocaleTimer();
+    }
+
+    private void startInputLocaleTimer() {
+        if (inputLocaleTimer == null) {
+            inputLocaleTimer = new Timer(5000, e -> updateInputLocale());
+        }
+        if (!inputLocaleTimer.isRunning()) {
+            inputLocaleTimer.start();
+        }
+    }
+
+    private void stopInputLocaleTimer() {
+        if (inputLocaleTimer != null) {
+            inputLocaleTimer.stop();
+            inputLocaleTimer = null;
+        }
     }
 
     private void updateInputLocale() {
@@ -438,23 +465,19 @@ public class RemoteScreen extends JFrame {
                 final int y = ev.getY();
                 if (letterboxActive) {
                     // 全屏保持宽高比时的留边区域不属于远程画面：在留边内按下不向远端发送鼠标按下，
-                    // 同时记录按下起点，后续移动/抬起按此决定是否转发，避免远端出现未配对的鼠标事件。
+                    // 后续拖动/抬起按是否真正转发过按下决定是否转发，避免远端出现未配对的鼠标事件。
                     if (!isInsideLetterboxImage(x, y)) {
-                        mousePressedInImage = false;
                         return;
                     }
-                    mousePressedInImage = true;
                 }
+                forwardedMouseButtons.add(ev.getButton());
                 fireOnMousePressed(x, y, ev.getButton());
             }
 
             @Override
             public void mouseReleased(MouseEvent ev) {
-                if (letterboxActive) {
-                    if (!mousePressedInImage) {
-                        return;
-                    }
-                    mousePressedInImage = false;
+                if (!forwardedMouseButtons.remove(ev.getButton())) {
+                    return;
                 }
                 fireOnMouseReleased(ev.getX(), ev.getY(), ev.getButton());
             }
@@ -463,7 +486,7 @@ public class RemoteScreen extends JFrame {
         screenPannel.addMouseMotionListener(new MouseMotionListener() {
             @Override
             public void mouseDragged(MouseEvent ev) {
-                if (letterboxActive && !mousePressedInImage) {
+                if (letterboxActive && forwardedMouseButtons.isEmpty()) {
                     return;
                 }
                 fireOnMouseMove(ev.getX(), ev.getY());
@@ -619,6 +642,7 @@ public class RemoteScreen extends JFrame {
             }
         }
         this.setVisible(true);
+        startInputLocaleTimer();
         requestCaptureFocus();
     }
 
@@ -631,6 +655,7 @@ public class RemoteScreen extends JFrame {
             sessionTimer.stop();
             sessionTimer = null;
         }
+        stopInputLocaleTimer();
         if (fullScreenActive) {
             exitFullScreen();
         }
@@ -682,7 +707,6 @@ public class RemoteScreen extends JFrame {
             return;
         }
         letterboxActive = false;
-        mousePressedInImage = false;
         canvas = new Dimension(canvasWidth, canvasHeight);
         xFactor = canvasWidth / (double) sourceWidth;
         yFactor = canvasHeight / (double) sourceHeight;
@@ -705,7 +729,6 @@ public class RemoteScreen extends JFrame {
         xFactor = fitImageWidth / (double) sourceWidth;
         yFactor = fitImageHeight / (double) sourceHeight;
         letterboxActive = true;
-        mousePressedInImage = false;
     }
 
     /**
@@ -722,7 +745,6 @@ public class RemoteScreen extends JFrame {
         if (!fitToScreenActivated.get()) {
             // 退出适配模式:恢复按需滚动条,面板恢复为源画面尺寸
             letterboxActive = false;
-            mousePressedInImage = false;
             screenPanelWrapper.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED);
             screenPanelWrapper.setVerticalScrollBarPolicy(ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED);
             resetCanvas();

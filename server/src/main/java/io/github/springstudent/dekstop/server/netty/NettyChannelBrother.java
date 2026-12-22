@@ -38,10 +38,7 @@ public class NettyChannelBrother {
 
 
     public void stopControl(byte stopType) {
-        NettyUtils.updateControllFlag(controller, null);
-        NettyUtils.updateControllDeviceCode(controller, null);
-        NettyUtils.updateControllFlag(controlled, null);
-        NettyUtils.updateControllDeviceCode(controlled, null);
+        clearControlFlags();
         // 会话结束/解绑时恢复读取:背压期间服务器可能把被控端通道的 autoRead 置为 false,
         // 若此时控制端断开或主动停止,channelWritabilityChanged 不会再触发,
         // 不恢复的话被控端通道会永久读不到数据(心跳/新会话都无法处理)。
@@ -63,6 +60,16 @@ public class NettyChannelBrother {
         if (controlled.isActive()) {
             controlled.writeAndFlush(new CmdResCapture(CmdResCapture.STOP_));
         }
+    }
+
+    /**
+     * 仅清理通道上的控制关系标记,不发送停止消息(用于绑定失败回滚)。
+     */
+    public void clearControlFlags() {
+        NettyUtils.updateControllFlag(controller, null);
+        NettyUtils.updateControllDeviceCode(controller, null);
+        NettyUtils.updateControllFlag(controlled, null);
+        NettyUtils.updateControllDeviceCode(controlled, null);
     }
 
     public Channel getController() {

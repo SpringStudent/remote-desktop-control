@@ -39,6 +39,14 @@ public class P2PManager {
     private String configuredBindHost;
     private int configuredBindPort;
     private volatile Consumer<Channel> onChannelAccepted;
+    /**
+     * 监听器是否仍允许接收 P2P 连接;shutdownListener 后置 false,防止关闭过程中已 accept 的连接重新挂到 p2pChannel。
+     */
+    private volatile boolean listenerAccepting;
+    /**
+     * 会话代次:shutdown 时递增,用于取消仍在 bind/connect 中的操作,避免关闭后又写入 p2pChannel。
+     */
+    private long generation;
 
     /**
      * Start a temporary Netty server socket.
@@ -51,10 +59,16 @@ public class P2PManager {
     public int startListener(String bindHost, int bindPort) {
         this.configuredBindHost = bindHost;
         this.configuredBindPort = bindPort;
+        final long startGeneration;
+        synchronized (lock) {
+            startGeneration = generation;
+        }
+        final NioEventLoopGroup group = new NioEventLoopGroup(1);
+        boolean keep = false;
+        Channel serverChannel = null;
         try {
-            listenerGroup = new NioEventLoopGroup(1);
             ServerBootstrap bootstrap = new ServerBootstrap();
-            bootstrap.group(listenerGroup)
+            bootstrap.group(group)
                     .channel(NioServerSocketChannel.class)
                     .option(ChannelOption.SO_REUSEADDR, true)
                     .childOption(ChannelOption.TCP_NODELAY, true)
@@ -76,15 +90,38 @@ public class P2PManager {
             } else {
                 bindAddr = new java.net.InetSocketAddress(bindPort > 0 ? bindPort : 0);
             }
-            Channel serverChannel = bootstrap.bind(bindAddr).sync().channel();
-            listenerPort = ((java.net.InetSocketAddress) serverChannel.localAddress()).getPort();
-            listenerChannel = serverChannel;
+            serverChannel = bootstrap.bind(bindAddr).sync().channel();
+            final int port = ((java.net.InetSocketAddress) serverChannel.localAddress()).getPort();
+            synchronized (lock) {
+                if (startGeneration != generation) {
+                    // 绑定期间会话已关闭,放弃并回收监听端口
+                    Log.warn(format("P2P listener started after shutdown, closing port %d", port));
+                    return -1;
+                }
+                listenerGroup = group;
+                listenerChannel = serverChannel;
+                listenerPort = port;
+                listenerAccepting = true;
+            }
+            keep = true;
             Log.info(format("P2P listener started on port %d", listenerPort));
             return listenerPort;
         } catch (Exception e) {
             Log.error(format("Failed to start P2P listener: %s", e.getMessage()));
-            shutdownListener();
             return -1;
+        } finally {
+            if (!keep) {
+                closeChannelQuietly(serverChannel);
+                shutdownGroupQuietly(group);
+                synchronized (lock) {
+                    if (listenerGroup == group) {
+                        listenerGroup = null;
+                        listenerChannel = null;
+                        listenerPort = -1;
+                        listenerAccepting = false;
+                    }
+                }
+            }
         }
     }
 
@@ -97,12 +134,24 @@ public class P2PManager {
      * @return the connected Channel, or null if all attempts failed
      */
     public Channel connect(List<String> addresses, int port) {
+        if (addresses == null) {
+            return null;
+        }
+        final long startGeneration;
+        synchronized (lock) {
+            startGeneration = generation;
+        }
         for (String addr : addresses) {
+            if (isGenerationChanged(startGeneration)) {
+                return null;
+            }
+            final NioEventLoopGroup group = new NioEventLoopGroup(1);
+            Channel ch = null;
+            boolean keep = false;
             try {
                 Log.info(format("P2P trying to connect to %s:%d", addr, port));
                 Bootstrap bootstrap = new Bootstrap();
-                connectorGroup = new NioEventLoopGroup(1);
-                Channel ch = bootstrap.group(connectorGroup)
+                ch = bootstrap.group(group)
                         .channel(NioSocketChannel.class)
                         .option(ChannelOption.TCP_NODELAY, true)
                         .option(ChannelOption.SO_KEEPALIVE, true)
@@ -118,22 +167,66 @@ public class P2PManager {
                         .connect(addr, port).sync().channel();
 
                 if (ch.isActive()) {
+                    Channel oldChannel;
+                    NioEventLoopGroup oldGroup;
                     synchronized (lock) {
-                        this.p2pChannel = ch;
+                        if (startGeneration != generation) {
+                            // 连接期间会话已关闭,放弃该连接(由 finally 回收)
+                            return null;
+                        }
+                        oldChannel = this.p2pChannel;
+                        oldGroup = this.connectorGroup;
+                        this.p2pChannel = null;
+                        this.connectorGroup = null;
                     }
+                    // 先关闭旧连接再挂新连接,避免旧连接的 channelInactive 清掉刚设置的新 P2P 通道
+                    closeChannelQuietly(oldChannel);
+                    shutdownGroupQuietly(oldGroup);
+                    synchronized (lock) {
+                        if (startGeneration != generation) {
+                            return null;
+                        }
+                        this.p2pChannel = ch;
+                        this.connectorGroup = group;
+                    }
+                    keep = true;
                     Log.info(format("P2P connection established to %s:%d", addr, port));
                     return ch;
                 }
             } catch (Exception e) {
                 Log.warn(format("P2P connection to %s:%d failed: %s", addr, port, e.getMessage()));
-                if (connectorGroup != null) {
-                    connectorGroup.shutdownGracefully(0, 1, TimeUnit.SECONDS);
-                    connectorGroup = null;
+            } finally {
+                if (!keep) {
+                    closeChannelQuietly(ch);
+                    shutdownGroupQuietly(group);
                 }
             }
         }
         Log.warn(format("P2P connection failed to all %d addresses", addresses.size()));
         return null;
+    }
+
+    private boolean isGenerationChanged(long expected) {
+        synchronized (lock) {
+            return generation != expected;
+        }
+    }
+
+    private static void closeChannelQuietly(Channel channel) {
+        if (channel == null) {
+            return;
+        }
+        try {
+            channel.close().sync();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static void shutdownGroupQuietly(NioEventLoopGroup group) {
+        if (group != null) {
+            group.shutdownGracefully(0, 1, TimeUnit.SECONDS);
+        }
     }
 
     /**
@@ -143,6 +236,11 @@ public class P2PManager {
      */
     public void setAcceptedChannel(Channel channel) {
         synchronized (lock) {
+            if (!listenerAccepting) {
+                // 监听器已关闭(会话结束),不再接受新连接
+                channel.close();
+                return;
+            }
             this.p2pChannel = channel;
         }
         Log.info(format("P2P connection accepted from %s", channel.remoteAddress()));
@@ -218,19 +316,19 @@ public class P2PManager {
      * Clean up the P2P listener.
      */
     public void shutdownListener() {
-        if (listenerChannel != null) {
-            try {
-                listenerChannel.close().sync();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
+        final Channel lc;
+        final NioEventLoopGroup lg;
+        synchronized (lock) {
+            generation++;
+            listenerAccepting = false;
+            lc = listenerChannel;
             listenerChannel = null;
-        }
-        if (listenerGroup != null) {
-            listenerGroup.shutdownGracefully(0, 1, TimeUnit.SECONDS);
+            lg = listenerGroup;
             listenerGroup = null;
+            listenerPort = -1;
         }
-        listenerPort = -1;
+        closeChannelQuietly(lc);
+        shutdownGroupQuietly(lg);
     }
 
     /**
@@ -238,20 +336,17 @@ public class P2PManager {
      */
     public void shutdown() {
         shutdownListener();
+        final Channel ch;
+        final NioEventLoopGroup cg;
         synchronized (lock) {
-            if (p2pChannel != null) {
-                try {
-                    p2pChannel.close().sync();
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-                p2pChannel = null;
-            }
-        }
-        if (connectorGroup != null) {
-            connectorGroup.shutdownGracefully(0, 1, TimeUnit.SECONDS);
+            generation++;
+            ch = p2pChannel;
+            p2pChannel = null;
+            cg = connectorGroup;
             connectorGroup = null;
         }
+        closeChannelQuietly(ch);
+        shutdownGroupQuietly(cg);
         onChannelAccepted = null;
     }
 }

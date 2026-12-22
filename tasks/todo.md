@@ -1,5 +1,39 @@
 # 修复记录
 
+## 定时器/Swing 线程/全屏鼠标配对/JNA 资源释放修复（已完成 2026-12-22）
+
+- [x] `RemoteScreen` 输入法状态刷新 Timer 保存引用，`close()` 停止、`launch()` 按需重启，避免窗口销毁后定时器继续持有 Frame
+- [x] `StatusBar` 计数器与内存信息更新统一通过 `SwingUtilities.invokeLater` 切回 EDT，避免 BigBrother 后台线程直接操作 Swing 标签
+- [x] 全屏 + 保持宽高比鼠标按下状态改为 `forwardedMouseButtons` 记录已转发按钮，布局刷新不再清零；拖动/抬起按实际转发过的按钮配对，修复布局刷新导致远端鼠标卡键
+- [x] `RobotsHandler.captureScreen` 将 `FreeBytesJNA` 放入 `finally` 并校验 size，拷贝异常/尺寸非法时也释放 DLL 原生内存
+- [x] client/robots 两处 `WinDesktop.extractDll` 用 try-with-resources 关闭资源流，写临时 DLL 失败时删除残留文件
+- [x] 编译验证：`mvn -q -DskipTests compile` 全部模块 BUILD SUCCESS
+
+### Review
+
+- 输入法 Timer 随会话启停：首次构造即启动，`close()` 后停止，`launch()` 重新启动；Swing Timer 回调本身在 EDT。
+- 全屏布局刷新（150ms settle、窗口尺寸变化、适配/宽高比切换）只更新画布/缩放因子，不再清空已转发鼠标按钮；在留边按下未转发的按钮抬起仍会被忽略。
+- JNA 截图返回 `result != 1` 或空指针时直接返回；`size < 0` 抛异常但仍走 `finally` 释放内存。
+
+## 并发/会话稳定性与 P2P 修复（已完成 2026-12-22）
+
+- [x] P2P 绑定地址恢复使用配置 `p2pServerIp/p2pServerPort`，未配置时传 `null/0` 自动检测地址与随机端口（移除 `RemoteClient.main` 写死的 `192.168.3.38:9876`）
+- [x] 服务端绑定控制关系改为原子 `tryBindChannelBrother`：统一加锁检查双方标志与已有会话，先写入 `channelBrotherMap` 再 `startControl()` 发送 START/START_；绑定失败回滚 Map 与通道标记；`unbind/remove` 同步化并使用条件删除 + 归属校验
+- [x] 被控端会话停止/断线时通过 RobotInput 串行线程释放仍按下的键盘按键与鼠标按钮（含锁屏分支），并用 `inputEnabled` 阻止释放后到达的在途键鼠事件再次按下
+- [x] 服务端画面背压暂停后复查控制端可写性，避免跨 EventLoop 丢失唤醒导致被控端永久 `autoRead=false`
+- [x] P2P 监听启动移入会话生命周期执行器同步绑定；`P2PManager` 增加 `listenerAccepting` 与代次保护，关闭后拒绝已 accept 的连接、取消在途 connect/bind，并修正失败路径 EventLoopGroup/Channel 泄漏
+- [x] `RemoteControlled.doSwitchScreen` 校验 `sessionRunning`，忽略会话结束后的 SelectScreen，避免启动无压缩器的空采集线程
+- [x] 分片上传/校验先 `SELECT ... FOR UPDATE` 锁定进度行，串行化同一 md5 的分片事务，避免并发最后分片重复创建 `file_info` 及 checkChunk 重复扣减进度
+- [x] 编译验证：`mvn -q -DskipTests compile` 全部模块 BUILD SUCCESS
+
+### Review
+
+- 背压修复采用“暂停后复查可写性”：控制端在暂停前恢复可写时不会丢失恢复信号；若写操作本身再次触发拥塞，下一帧会重新进入暂停逻辑。
+- 服务端绑定现在以 `tryBindChannelBrother` 返回值作为唯一判定；并发竞争失败方返回 `CONTROL`，不再出现两个 brother 同时发送 START 或响应早于 Map 写入的情况。
+- 被控端释放键鼠使用 `releaseAllInputsSync` 等待最多 2 秒；若 Robot 调用异常不会阻塞 stop，后续仍会继续停止引擎与关闭 P2P。
+- P2P 监听绑定改为生命周期线程同步执行（本地 bind 阻塞时间很短），保证 `STOP_` 触发的 shutdown 一定排在 bind 之后。
+- 分片上传依赖 InnoDB 行锁与 Spring 事务；需实机验证并发上传同一文件时只生成一条 `file_info` 记录，以及并发重传不同大小分片时进度不再被重复递减。
+
 ## 全屏 + 保持宽高比导致键鼠异常（已完成 2026-12-22）
 
 - [x] 定位根因：`computeScaleFactors` 在 `keepAspectRatio=true` 且 x/y 比例差 > 0.01 时调用 `resizeWindow()`，全屏下会对独占全屏窗口执行 `setSize` 改窗口尺寸，破坏全屏尺寸与画布/缩放因子一致性；不勾选保持宽高比时不走该分支，所以全屏正常

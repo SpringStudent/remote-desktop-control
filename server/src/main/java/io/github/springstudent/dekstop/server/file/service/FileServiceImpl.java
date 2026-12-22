@@ -74,6 +74,8 @@ public class FileServiceImpl implements FileService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean checkChunk(String md5, Integer chunkNo, Long chunkSize) throws Exception {
+        // 锁定进度行,串行化同一 md5 的分片替换与进度扣减,避免并发重复递减
+        fileUploadProgressDao.lockProgressByMd5(md5);
         FileChunk fileChunk = fileChunkDao.queryOne(new Criteria().where(FileChunk::getChunkName, md5).and(FileChunk::getChunkNo, chunkNo));
         if (fileChunk != null && fileChunk.getChunkSize() - chunkSize == 0) {
             return true;
@@ -93,6 +95,12 @@ public class FileServiceImpl implements FileService {
         }
         if (md5 == null || !md5.matches("^[0-9a-fA-F]{32}$")) {
             throw new FileException("文件md5格式非法");
+        }
+        // 先锁定进度行,让同一 md5 的分片上传事务串行执行:既保证只有把进度推到 fileSize 的那次
+        // 创建 FileInfo(不会并发重复创建),也避免与 checkChunk 的替换/递减交错。
+        Long lockedFinishSize = fileUploadProgressDao.lockProgressByMd5(md5);
+        if (lockedFinishSize == null) {
+            throw new FileException("文件上传进度未初始化");
         }
         FileUploadProgress fileUploadProgress = fileUploadProgressDao.queryOne(new Criteria().where(FileUploadProgress::getFileMd5, md5));
         if (fileUploadProgress == null) {

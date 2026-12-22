@@ -105,8 +105,9 @@ public class NettyServerHandler extends SimpleChannelInboundHandler<Cmd> {
                     } else if (StrUtil.isEmpty(NettyUtils.getControllFlag(ctx.channel())) && StrUtil.isEmpty(NettyUtils.getControllFlag(controlledChannel))) {
                         if (EmptyUtils.isEmpty(cmdReqCapture.getPassword()) || !cmdReqCapture.getPassword().equals(NettyUtils.getCliInfo(controlledChannel).get("password").toString())) {
                             ctx.channel().writeAndFlush(new CmdResCapture(CmdResCapture.PWDERROR));
-                        } else {
-                            NettyChannelManager.bindChannelBrother(ctx.channel(), controlledChannel);
+                        } else if (!NettyChannelManager.tryBindChannelBrother(ctx.channel(), controlledChannel)) {
+                            // 检查与绑定之间可能被并发会话抢占,以管理器内原子结果为准
+                            ctx.channel().writeAndFlush(new CmdResCapture(CmdResCapture.CONTROL));
                         }
                     } else {
                         //控制端正在被控制发起其他远程控制，提示“请先断开其他远程控制中的连接”
@@ -137,6 +138,12 @@ public class NettyServerHandler extends SimpleChannelInboundHandler<Cmd> {
                     if (!controllerChannel.isWritable() && ctx.channel().config().isAutoRead()) {
                         log.info("controller channel congested, pause reading from {}", ctx.channel().remoteAddress());
                         ctx.channel().config().setAutoRead(false);
+                        // 暂停与恢复分属两个 EventLoop:若控制端恰在暂停前恢复可写,恢复回调会因 autoRead
+                        // 仍为 true 而跳过,必须在这里复查一次,否则被控端通道将永久停在 autoRead=false。
+                        if (controllerChannel.isWritable()) {
+                            log.info("controller channel already drained after pause, resume reading from {}", ctx.channel().remoteAddress());
+                            ctx.channel().config().setAutoRead(true);
+                        }
                     }
                     controllerChannel.writeAndFlush(cmd);
                 }

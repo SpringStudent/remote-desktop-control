@@ -27,6 +27,8 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static java.awt.event.KeyEvent.*;
@@ -50,6 +52,23 @@ public class RemoteControlled extends RemoteControll implements CompressorEngine
     private static final char UNIX_SEPARATOR_CHAR = '/';
 
     private final Set<Integer> pressedKeys = new HashSet<>();
+
+    /**
+     * 当前在远端仍处于按下状态的鼠标按钮(AWT BUTTONx_DOWN_MASK),仅在 inputExecutor 线程读写。
+     */
+    private final Set<Integer> pressedMouseButtons = new HashSet<>();
+
+    /**
+     * 最近一次鼠标事件坐标,锁屏分支释放鼠标按钮时用于构造 RobotMouseControl。
+     */
+    private int lastMouseX;
+
+    private int lastMouseY;
+
+    /**
+     * 是否接收键鼠输入:会话停止/断开时置 false,避免释放动作执行后又被在途事件按下。
+     */
+    private volatile boolean inputEnabled = false;
 
     /**
      * 键鼠事件统一在单独的串行线程执行:避免 AWT Robot 调用阻塞 Netty 事件循环,
@@ -106,6 +125,9 @@ public class RemoteControlled extends RemoteControll implements CompressorEngine
     @Override
     public synchronized void stop() {
         sessionRunning.set(false);
+        inputEnabled = false;
+        // 先释放仍按下的键鼠,避免后续引擎停止/P2P 关闭阻塞导致被控机长时间卡键
+        releaseAllInputsSync();
         captureEngine.stop();
         compressorEngine.stop();
         p2pManager.shutdown();
@@ -127,6 +149,7 @@ public class RemoteControlled extends RemoteControll implements CompressorEngine
         compressorEngine.start(1);
         captureEngine.start();
         startP2PListener();
+        inputEnabled = true;
         super.start();
     }
 
@@ -143,6 +166,10 @@ public class RemoteControlled extends RemoteControll implements CompressorEngine
     }
 
     private void doSwitchScreen(int screenIndex) {
+        if (!sessionRunning.get()) {
+            Log.warn("SelectScreen ignored: session is not running, screenIndex=" + screenIndex);
+            return;
+        }
         if (captureEngineConfiguration == null) {
             Log.error("CaptureEngineConfiguration is null");
             return;
@@ -164,10 +191,12 @@ public class RemoteControlled extends RemoteControll implements CompressorEngine
         if (cmd.getType().equals(CmdType.ResCapture)) {
             CmdResCapture cmdResCapture = (CmdResCapture) cmd;
             if (cmdResCapture.getCode() == CmdResCapture.START_) {
+                inputEnabled = true;
                 RemoteClient.getRemoteClient().setControlledAndCloseSessionLabelVisible(true);
                 // 引擎启停可能阻塞数秒(join(5000)),绝不能在 Netty 事件循环上执行
                 startAsync();
             } else if (cmdResCapture.getCode() == CmdResCapture.STOP_) {
+                inputEnabled = false;
                 RemoteClient.getRemoteClient().setControlledAndCloseSessionLabelVisible(false);
                 stopAsync();
             }
@@ -237,10 +266,29 @@ public class RemoteControlled extends RemoteControll implements CompressorEngine
 
     @Override
     public void handleMessage(CmdMouseControl message) {
-        inputExecutor.execute(() -> doHandleMouseControl(message));
+        if (!inputEnabled) {
+            return;
+        }
+        inputExecutor.execute(() -> {
+            if (!inputEnabled) {
+                return;
+            }
+            doHandleMouseControl(message);
+        });
     }
 
     private void doHandleMouseControl(CmdMouseControl message) {
+        lastMouseX = message.getX();
+        lastMouseY = message.getY();
+        if (message.isPressed()) {
+            if (message.isButton1()) pressedMouseButtons.add(InputEvent.BUTTON1_DOWN_MASK);
+            if (message.isButton2()) pressedMouseButtons.add(InputEvent.BUTTON2_DOWN_MASK);
+            if (message.isButton3()) pressedMouseButtons.add(InputEvent.BUTTON3_DOWN_MASK);
+        } else if (message.isReleased()) {
+            if (message.isButton1()) pressedMouseButtons.remove(InputEvent.BUTTON1_DOWN_MASK);
+            if (message.isButton2()) pressedMouseButtons.remove(InputEvent.BUTTON2_DOWN_MASK);
+            if (message.isButton3()) pressedMouseButtons.remove(InputEvent.BUTTON3_DOWN_MASK);
+        }
         if (WinDesktop.isWindowsAndLockScreen()) {
             int info = 0;
             if (message.isPressed()) {
@@ -287,7 +335,13 @@ public class RemoteControlled extends RemoteControll implements CompressorEngine
 
     @Override
     public void handleMessage(CmdKeyControl message) {
+        if (!inputEnabled) {
+            return;
+        }
         inputExecutor.execute(() -> {
+            if (!inputEnabled) {
+                return;
+            }
             if (message.isPressed()) {
                 try {
                     pressKey(message);
@@ -444,21 +498,83 @@ public class RemoteControlled extends RemoteControll implements CompressorEngine
         nativeReleaseKey(VK_CONTROL);
     }
 
+    /**
+     * 释放被控端当前仍处于按下状态的所有键盘按键与鼠标按钮(仅在 inputExecutor 线程执行)。
+     */
+    private void releaseAllInputs() {
+        for (Integer keyCode : pressedKeys.toArray(new Integer[0])) {
+            try {
+                nativeReleaseKey(keyCode);
+            } catch (Exception e) {
+                Log.warn("Failed to release keyCode " + keyCode + " on session stop", e);
+            }
+        }
+        pressedKeys.clear();
+        boolean lockScreen = WinDesktop.isWindowsAndLockScreen();
+        for (Integer buttonMask : pressedMouseButtons.toArray(new Integer[0])) {
+            try {
+                releaseMouseButton(buttonMask, lockScreen);
+            } catch (Exception e) {
+                Log.warn("Failed to release mouse button " + buttonMask + " on session stop", e);
+            }
+        }
+        pressedMouseButtons.clear();
+    }
+
+    private void releaseMouseButton(int buttonMask, boolean lockScreen) {
+        if (lockScreen) {
+            final int info;
+            if (buttonMask == InputEvent.BUTTON1_DOWN_MASK) {
+                info = 0x2;
+            } else if (buttonMask == InputEvent.BUTTON2_DOWN_MASK) {
+                info = 0x20;
+            } else if (buttonMask == InputEvent.BUTTON3_DOWN_MASK) {
+                info = 0x8;
+            } else {
+                return;
+            }
+            RemoteClient.getRemoteClient().sendMouseControl(new RobotMouseControl(lastMouseX, lastMouseY, info, 0));
+        } else {
+            robot.mouseRelease(buttonMask);
+        }
+    }
+
+    /**
+     * 把释放键鼠的任务投递到 RobotInput 串行线程并等待其完成(带超时),保证 stop 返回时旧会话的按下状态已清理。
+     */
+    private void releaseAllInputsSync() {
+        if (inputExecutor.isShutdown()) {
+            return;
+        }
+        try {
+            Future<?> future = inputExecutor.submit(this::releaseAllInputs);
+            try {
+                future.get(2, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (Exception e) {
+                Log.warn("Wait for release all inputs timed out", e);
+            }
+        } catch (Exception e) {
+            Log.warn("Submit release all inputs task failed", e);
+        }
+    }
+
     private void startP2PListener() {
         // Register callback so P2P channel is activated the moment a TCP connection
         // is accepted, rather than waiting for the relay-round-tripped CmdP2PAnswer.
         p2pManager.setOnChannelAccepted(this::setP2PChannel);
-        new Thread(() -> {
-            try {
-                int port = p2pManager.startListener(p2pBindAddress, p2pBindPort);
-                if (port > 0) {
-                    java.util.List<String> addresses = p2pManager.getOfferAddresses();
-                    Log.info(String.format("P2P offering addresses: %s, port: %d", addresses, port));
-                    fireCmd(new CmdP2POffer(addresses, port));
-                }
-            } catch (Exception e) {
-                Log.error(String.format("Failed to start P2P listener: %s", e.getMessage()));
+        try {
+            // 必须在生命周期执行器内同步完成绑定:若另起线程,会话 stop() 的 shutdown 可能先于 bind 执行,
+            // 导致监听器在会话结束后才建立并遗留端口/通道。
+            int port = p2pManager.startListener(p2pBindAddress, p2pBindPort);
+            if (port > 0) {
+                java.util.List<String> addresses = p2pManager.getOfferAddresses();
+                Log.info(String.format("P2P offering addresses: %s, port: %d", addresses, port));
+                fireCmd(new CmdP2POffer(addresses, port));
             }
-        }, "P2PListenerStarter").start();
+        } catch (Exception e) {
+            Log.error(String.format("Failed to start P2P listener: %s", e.getMessage()));
+        }
     }
 }

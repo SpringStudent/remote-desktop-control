@@ -26,17 +26,23 @@ public class RobotsHandler {
         IntByReference sizeRef = new IntByReference();
 
         int result = WinDesktop.INSTANCE.CaptureDesktopToBytesJNA(ptrRef, sizeRef);
-        if (result == 1) {
-            Pointer dataPtr = ptrRef.getValue();
-            int size = sizeRef.getValue();
-
-            byte[] screenBytes = dataPtr.getByteArray(0, size);
-
-            // 释放JNA内存
-            WinDesktop.INSTANCE.FreeBytesJNA(dataPtr);
-            return screenBytes;
+        if (result != 1) {
+            return null;
         }
-        return null;
+        Pointer dataPtr = ptrRef.getValue();
+        if (dataPtr == null) {
+            return null;
+        }
+        // 无论拷贝是否成功/尺寸是否异常,都必须在 finally 中释放 DLL 分配的原生内存
+        try {
+            int size = sizeRef.getValue();
+            if (size < 0) {
+                throw new IllegalStateException("CaptureDesktopToBytesJNA returned invalid size: " + size);
+            }
+            return dataPtr.getByteArray(0, size);
+        } finally {
+            WinDesktop.INSTANCE.FreeBytesJNA(dataPtr);
+        }
     }
 
 }

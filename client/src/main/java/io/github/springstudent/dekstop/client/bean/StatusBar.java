@@ -66,7 +66,11 @@ public class StatusBar extends JPanel {
         lbl.setSize(dimension);
         lbl.setPreferredSize(dimension);
         lbl.setToolTipText(counter.getShortDescription());
-        counter.addListener((counter1, value) -> lbl.setText(counter1.formatInstantValue(value)));
+        // 计数器由 BigBrother 后台线程触发,更新 Swing 标签必须切回 EDT
+        counter.addListener((counter1, value) -> {
+            final String text = counter1.formatInstantValue(value);
+            SwingUtilities.invokeLater(() -> lbl.setText(text));
+        });
         add(lbl);
     }
 
@@ -105,7 +109,8 @@ public class StatusBar extends JPanel {
 
         @Override
         public void run() {
-            lbl.setText(SystemUtilities.getRamInfo());
+            final String ramInfo = SystemUtilities.getRamInfo();
+            SwingUtilities.invokeLater(() -> lbl.setText(ramInfo));
         }
     }
 

@@ -77,18 +77,29 @@ public interface WinDesktop extends Library {
     }
 
     static String extractDll(String resourcePath) throws IOException {
-        InputStream in = WinDesktop.class.getResourceAsStream(resourcePath);
-        if (in == null) throw new FileNotFoundException("DLL not found: " + resourcePath);
-        File temp = Files.createTempFile("WinDesktop64", ".dll").toFile();
-        temp.deleteOnExit();
-        try (OutputStream out = new FileOutputStream(temp)) {
-            byte[] buffer = new byte[4096];
-            int len;
-            while ((len = in.read(buffer)) != -1) {
-                out.write(buffer, 0, len);
+        try (InputStream in = WinDesktop.class.getResourceAsStream(resourcePath)) {
+            if (in == null) {
+                throw new FileNotFoundException("DLL not found: " + resourcePath);
             }
+            File temp = Files.createTempFile("WinDesktop64", ".dll").toFile();
+            boolean success = false;
+            try {
+                try (OutputStream out = new FileOutputStream(temp)) {
+                    byte[] buffer = new byte[4096];
+                    int len;
+                    while ((len = in.read(buffer)) != -1) {
+                        out.write(buffer, 0, len);
+                    }
+                }
+                success = true;
+            } finally {
+                if (!success) {
+                    temp.delete();
+                }
+            }
+            temp.deleteOnExit();
+            return temp.getAbsolutePath();
         }
-        return temp.getAbsolutePath();
     }
 
     static boolean isWindowsAndLockScreen() {

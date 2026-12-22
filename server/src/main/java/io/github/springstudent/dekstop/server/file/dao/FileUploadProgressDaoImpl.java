@@ -17,6 +17,8 @@ public class FileUploadProgressDaoImpl extends EntityDaoImpl<FileUploadProgress,
 
     private static final String INSERT_IGNORE_SQL = "INSERT IGNORE INTO file_upload_progress (id, fileMd5, fileSize, finishSize) VALUES (?,?,?,?)";
 
+    private static final String LOCK_PROGRESS_SQL = "SELECT finishSize FROM file_upload_progress WHERE fileMd5 = ? FOR UPDATE";
+
     @Override
     public void increaseFinishSize(String fileMd5, long delta) {
         jdbcTemplate.update(INCREASE_SQL, delta, fileMd5);
@@ -30,5 +32,15 @@ public class FileUploadProgressDaoImpl extends EntityDaoImpl<FileUploadProgress,
     @Override
     public int saveIgnore(FileUploadProgress progress) {
         return jdbcTemplate.update(INSERT_IGNORE_SQL, progress.getId(), progress.getFileMd5(), progress.getFileSize(), progress.getFinishSize());
+    }
+
+    @Override
+    public Long lockProgressByMd5(String fileMd5) {
+        return jdbcTemplate.query(LOCK_PROGRESS_SQL, rs -> {
+            if (rs.next()) {
+                return rs.getLong(1);
+            }
+            return null;
+        }, fileMd5);
     }
 }

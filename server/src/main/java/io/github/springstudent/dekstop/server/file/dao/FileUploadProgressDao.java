@@ -27,4 +27,12 @@ public interface FileUploadProgressDao extends EntityDao<FileUploadProgress,Stri
      * @return 影响行数,0 表示进度记录已存在
      */
     int saveIgnore(FileUploadProgress progress);
+
+    /**
+     * 在当前事务内锁定并读取指定 md5 的进度记录,用于串行化同一文件的分片上传/校验,
+     * 避免并发事务同时推进完成进度或重复扣减进度。
+     *
+     * @return 当前已完成的字节数;记录不存在时返回 null
+     */
+    Long lockProgressByMd5(String fileMd5);
 }
