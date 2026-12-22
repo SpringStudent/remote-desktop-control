@@ -1,5 +1,48 @@
 # 修复记录
 
+## 全屏 + 保持宽高比导致键鼠异常（已完成 2026-12-22）
+
+- [x] 定位根因：`computeScaleFactors` 在 `keepAspectRatio=true` 且 x/y 比例差 > 0.01 时调用 `resizeWindow()`，全屏下会对独占全屏窗口执行 `setSize` 改窗口尺寸，破坏全屏尺寸与画布/缩放因子一致性；不勾选保持宽高比时不走该分支，所以全屏正常
+- [x] 全屏 + 保持宽高比改为居中留边（letterbox）：窗口保持全屏尺寸，画布铺满视口，远程画面按 `min(w/sourceW, h/sourceH)` 统一比例居中绘制
+- [x] 鼠标坐标映射先减去留边偏移再按统一比例缩放到远端；拖动到留边时夹到画面边缘保证按下/移动/抬起成对；留边内点击/滚轮忽略
+- [x] 退出全屏/退出适配时复位 letterbox 状态，避免沿用全屏留边偏移
+- [x] 编译验证：mvn -B -DskipTests compile BUILD SUCCESS
+
+### Review
+
+- 全屏窗口尺寸由显示器决定，不能为保持比例去改窗口；窗口模式仍沿用原有 `resizeWindow` 行为，仅全屏分支改走 letterbox。
+- 全屏且比例接近时 letterbox 偏移约为 0，效果与铺满基本一致；宽高比不同时画面居中、两侧/上下留边且不再拉伸。
+- 需实机确认：控制端与被控端分辨率/宽高比不同、勾选「适配屏幕 + 保持宽高比」后进入全屏，鼠标点击位置准确、按住拖动到留边不卡键、F11 可正常进出全屏。
+
+## 全屏切换后鼠标/键盘事件异常修复（已完成 2026-12-22）
+
+- [x] 全屏切入/退出时先同步完成窗口与滚动面板布局，再按当前视口计算适配缩放，避免用旧视口/零视口算出错误画布尺寸
+- [x] 全屏切换后延迟补一次布局、适配计算与焦点请求，覆盖系统全屏尺寸变化晚于 Java 布局完成的场景
+- [x] 布局未完成（视口 <= OFFSET/零尺寸）时放弃缩放计算，避免画布被缩成 1x1
+- [x] 增加根面板 F11 兜底键绑定：即使画布暂时未拿到焦点也能退出全屏
+- [x] 编译验证：mvn -B -DskipTests compile BUILD SUCCESS
+
+### Review
+
+- 根因判断：进入全屏时 `setFullScreenWindow` 后立刻在旧布局上执行 `applyFitToScreen(true)`，视口尺寸可能是切换前尺寸或 0，导致 `canvas/xFactor/yFactor` 及 `CanvasPannel` 尺寸错误；画布缩成极小/旧尺寸后，落在外面的鼠标事件收不到、键盘焦点也不在画布上，表现为键鼠都异常。
+- 修复：全屏切换先 `revalidate()+validate()` 再适配；`computeScaleFactors/refreshFitToScreen` 对视口 <= OFFSET 直接返回；150ms 后补一次布局/适配/焦点；F11 同时在根面板做 WHEN_IN_FOCUSED_WINDOW 绑定，避免画布失焦后困在全屏。
+- 未做真实双机全屏交互验证，需实机确认进入全屏后鼠标坐标、点击、键盘以及 F11 退出均正常。
+
+## 方案 A：控制端远程会话窗口禁用输入法（已完成 2026-12-22）
+
+- [x] RemoteScreen 会话窗口内所有组件递归关闭输入法支持（enableInputMethods(false)）
+- [x] 键盘捕获迁移到可聚焦的 CanvasPannel，并在会话启动/鼠标点击/全屏切换/窗口与菜单激活后主动请求焦点
+- [x] 按键处理过滤 VK_PROCESSKEY（229，JDK 未公开常量，类内定义 0xE5），丢弃事件并释放全部按键；按键事件消费避免触发本机菜单/焦点遍历
+- [x] 画布失焦与窗口失焦时释放所有远程按键并同步重置 Win/Ctrl 状态
+- [x] 编译验证：mvn -B -DskipTests compile BUILD SUCCESS
+
+### Review
+
+- 仅修改 `RemoteScreen`：递归禁用输入法只作用于远程会话窗口，登录/配置弹窗与其他程序仍可正常使用中文输入法；不需要修改按键协议与被控端。
+- `KeyEvent.VK_PROCESSKEY` 在 JDK 中不是公开常量，首次编译报找不到符号，改为类内常量 `0xE5` 后通过。
+- 捕获焦点迁移到 `CanvasPannel` 后，`JFrame` 不再挂键盘监听；菜单关闭、窗口重新激活、启动、鼠标点击和全屏切换都会请求焦点，避免丢键。
+- 尚未在真实双机 + 中文输入法环境做交互验证，需实机确认微软拼音/搜狗等输入法下不再出现 229 且被控端候选框显示正常。
+
 ## 生命周期异步模板抽取到 RemoteControll（已完成 2026-12-17）
 
 - [x] RemoteControll 新增 `SessionLifecycle` 单线程 daemon 执行器 + protected `runLifecycle` + `startAsync/stopAsync`（复用既有 start/stop 钩子）
