@@ -89,7 +89,7 @@ After starting the server, open `http://<server-ip>:12345/remote-desktop-control
 | Feature | Description |
 |---------|-------------|
 | **Online devices** | Device code, IP, OS, screen count, last heartbeat and current role |
-| **Control relations** | Controller → controlled session cards with copyable device codes and a **Disconnect** action |
+| **Control relations** | Controller → controlled session cards with copyable device codes, control duration and a **Disconnect** action |
 | **Traffic monitoring** | Real-time Netty rates (bytes/sec) per device (uplink / downlink) and per session (controlled → controller, controller → controlled, total) |
 | **Search & filter** | Search by device code, IP or OS; filter by controller / controlled / idle |
 | **Auto refresh** | 1 s / 2 s / 5 s intervals (default 2 s) or disabled, plus manual refresh |

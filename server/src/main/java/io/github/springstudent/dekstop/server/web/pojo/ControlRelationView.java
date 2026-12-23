@@ -22,6 +22,11 @@ public class ControlRelationView {
     private Integer controlledScreenNum;
 
     /**
+     * 本次控制会话建立时间(毫秒时间戳),前端据此实时计算控制时长。
+     */
+    private long startedAt;
+
+    /**
      * 控制端当前实时上行速率(字节/秒,控制端 -> 服务端)。
      */
     private long controllerInboundRate;
@@ -103,6 +108,14 @@ public class ControlRelationView {
 
     public void setControlledScreenNum(Integer controlledScreenNum) {
         this.controlledScreenNum = controlledScreenNum;
+    }
+
+    public long getStartedAt() {
+        return startedAt;
+    }
+
+    public void setStartedAt(long startedAt) {
+        this.startedAt = startedAt;
     }
 
     public long getControllerInboundRate() {

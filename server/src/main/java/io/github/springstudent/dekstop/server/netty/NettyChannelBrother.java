@@ -20,10 +20,15 @@ public class NettyChannelBrother {
      * 被控制端
      */
     private Channel controlled;
+    /**
+     * 本次控制会话绑定建立的时间(毫秒时间戳)
+     */
+    private final long startedAt;
 
     public NettyChannelBrother(Channel controller, Channel controlled) {
         this.controller = controller;
         this.controlled = controlled;
+        this.startedAt = System.currentTimeMillis();
     }
 
     public void startControl() {
@@ -78,6 +83,10 @@ public class NettyChannelBrother {
 
     public Channel getControlled() {
         return controlled;
+    }
+
+    public long getStartedAt() {
+        return startedAt;
     }
 
     /**

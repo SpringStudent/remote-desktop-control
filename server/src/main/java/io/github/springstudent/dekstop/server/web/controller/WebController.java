@@ -64,6 +64,7 @@ public class WebController {
                 relation.setControlledIp(resolveIp(controlled));
                 relation.setControlledOsName(cliString(controlled, "osName"));
                 relation.setControlledScreenNum(cliScreenNum(controlled));
+                relation.setStartedAt(channelBrother.getStartedAt());
                 relation.setControllerInboundRate(channelBrother.getControllerInboundRate());
                 relation.setControllerOutboundRate(channelBrother.getControllerOutboundRate());
                 relation.setControlledInboundRate(channelBrother.getControlledInboundRate());
