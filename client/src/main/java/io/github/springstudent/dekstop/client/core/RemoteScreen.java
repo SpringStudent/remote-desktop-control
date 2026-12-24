@@ -117,6 +117,23 @@ public class RemoteScreen extends JFrame {
 
     private final AtomicBoolean scaleRequestPending = new AtomicBoolean(false);
 
+    /**
+     * 待计算的缩放参数:同一时刻只保留最新一次请求,避免快速切屏/改窗口尺寸时请求被丢弃后沿用旧缩放因子。
+     */
+    private final AtomicReference<ScaleRequest> pendingScaleRequest = new AtomicReference<>();
+
+    private static final class ScaleRequest {
+        private final int sourceWidth;
+        private final int sourceHeight;
+        private final boolean keepAspectRatio;
+
+        private ScaleRequest(int sourceWidth, int sourceHeight, boolean keepAspectRatio) {
+            this.sourceWidth = sourceWidth;
+            this.sourceHeight = sourceHeight;
+            this.keepAspectRatio = keepAspectRatio;
+        }
+    }
+
     private final AtomicBoolean isImmutableWindowsSize = new AtomicBoolean(false);
 
     private final AtomicBoolean windowsKeyActivated = new AtomicBoolean(false);
@@ -668,16 +685,27 @@ public class RemoteScreen extends JFrame {
      * 由解压线程请求重算缩放参数:合并短时间内重复请求,统一投递到 EDT 执行。
      */
     public void requestComputeScaleFactors(final int sourceWidth, final int sourceHeight, final boolean keepAspectRatio) {
-        if (!scaleRequestPending.compareAndSet(false, true)) {
+        if (sourceWidth <= 0 || sourceHeight <= 0) {
             return;
         }
-        SwingUtilities.invokeLater(() -> {
-            try {
-                computeScaleFactors(sourceWidth, sourceHeight, keepAspectRatio);
-            } finally {
-                scaleRequestPending.set(false);
+        pendingScaleRequest.set(new ScaleRequest(sourceWidth, sourceHeight, keepAspectRatio));
+        if (scaleRequestPending.compareAndSet(false, true)) {
+            SwingUtilities.invokeLater(this::drainPendingScaleRequests);
+        }
+    }
+
+    private void drainPendingScaleRequests() {
+        try {
+            ScaleRequest request;
+            while ((request = pendingScaleRequest.getAndSet(null)) != null) {
+                computeScaleFactors(request.sourceWidth, request.sourceHeight, request.keepAspectRatio);
             }
-        });
+        } finally {
+            scaleRequestPending.set(false);
+            if (pendingScaleRequest.get() != null && scaleRequestPending.compareAndSet(false, true)) {
+                SwingUtilities.invokeLater(this::drainPendingScaleRequests);
+            }
+        }
     }
 
     public void computeScaleFactors(final int sourceWidth, final int sourceHeight, final boolean keepAspectRatio) {

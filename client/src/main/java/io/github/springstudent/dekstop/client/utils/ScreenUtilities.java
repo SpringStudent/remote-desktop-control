@@ -29,7 +29,7 @@ public final class ScreenUtilities {
 
     private static final Robot ROBOT;
 
-    private static Rectangle sharedScreenSize;
+    private static volatile Rectangle sharedScreenSize;
 
     private static int[] rgb;
 

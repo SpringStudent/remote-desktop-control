@@ -321,12 +321,12 @@ public class RemoteControlled extends RemoteControll implements CompressorEngine
             } else if (message.isWheel()) {
                 robot.mouseWheel(message.getRotations());
             }
-            int x = message.getX();
-            int y = message.getY();
-            if (!ScreenUtilities.inScreenBounds(x, y)) {
-                x = x + ScreenUtilities.getSharedScreenSize().x;
-                y = y + ScreenUtilities.getSharedScreenSize().y;
-            }
+            // 控制端下发的是当前采集屏幕内的局部坐标,必须始终叠加该屏幕在虚拟桌面中的原点偏移:
+            // 副屏在右侧时 x 偏移可能小于副屏宽度,不能再用 inScreenBounds 判断是否已偏移,
+            // 否则副屏右半部分坐标会被误当成绝对坐标而落到错误位置。
+            final Rectangle screenBounds = ScreenUtilities.getSharedScreenSize();
+            final int x = message.getX() + screenBounds.x;
+            final int y = message.getY() + screenBounds.y;
             robot.mouseMove(x, y);
 
         }

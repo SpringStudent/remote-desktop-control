@@ -1,5 +1,19 @@
 # 修复记录
 
+## 控制端切换不同分辨率显示器后鼠标坐标偏移（分析并修复）
+
+- [x] 根因一：`RemoteController.onDeCompressed` 仅在 `canvas == null` 时计算一次缩放因子，控制端勾选「适配屏幕」（或全屏自动开启适配）后，`canvas` 已有值；通过「屏幕切换」切到不同分辨率的远端显示器时 `xFactor/yFactor` 仍沿用旧屏幕分辨率，导致鼠标坐标按错误比例映射
+- [x] 修复：帧尺寸变化（`prevWidth/prevHeight` 与新帧宽高不同）时重新请求计算缩放参数；`RemoteScreen.requestComputeScaleFactors` 改为只保留最新一次请求，避免计算请求在快速切屏时被丢弃
+- [x] 根因二：`RemoteControlled.doHandleMouseControl` 用 `inScreenBounds(局部坐标)` 判断是否叠加显示器原点偏移；当副屏在右侧且偏移量小于副屏宽度（如主屏 1920 宽、副屏 2560 宽），副屏 x >= 1920 的局部坐标被误判为已在屏幕内，不叠加偏移而落到错误位置
+- [x] 修复：控制端下发的画面坐标始终是当前采集屏幕内的局部坐标，改为无条件叠加 `sharedScreenSize.x/y` 映射到虚拟桌面绝对坐标；`sharedScreenSize` 增加 `volatile` 保证切屏线程修改后输入线程可见
+- [x] 验证：`mvn -B -q -DskipTests compile` 通过
+
+### Review
+
+- 切屏后首帧携带新分辨率且带 reset 全量帧，因此按帧尺寸变化触发重算即可覆盖切到任意分辨率屏幕的场景；若两屏分辨率相同不会触发无谓重算。
+- 「适配屏幕」未开启时 `xFactor/yFactor` 为 1、画布按源画面尺寸 1:1 显示，本身不受影响；本次改动涵盖适配屏幕、全屏及全屏+保持宽高比留边布局。
+- 锁屏路径走 `RobotMouseControl` 给 `RobotsServer` 的原生接口，仍直接传局部坐标，如需支持锁屏下多屏不同布局应另行处理。
+
 ## 在线设备实时速率监控（已完成 2026-12-22）
 
 - [x] 新增 `NettyTrafficHandler` 并挂在 Netty 管线最前端：入站统计解码前原始 ByteBuf 字节，出站统计编码后的 ByteBuf 字节，计数器用 Channel Attribute + LongAdder 按连接隔离

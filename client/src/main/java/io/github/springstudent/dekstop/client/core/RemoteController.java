@@ -265,19 +265,22 @@ public class RemoteController extends RemoteControll implements DeCompressorEngi
         final AbstractMap.SimpleEntry<BufferedImage, byte[]> image;
         final int frameWidth;
         final int frameHeight;
+        final boolean frameSizeChanged;
         // prevBuffer 会被下一帧原地修改,而返回的 BufferedImage 直接包裹该数组:
         // 与 EDT 绘制共用 panel 锁,避免解压线程写数组的同时 EDT 正在绘制同一缓冲区。
         synchronized (prevBufferLOCK) {
             synchronized (panel) {
                 image = capture.createBufferedImage(prevBuffer, prevWidth, prevHeight);
                 prevBuffer = image.getValue();
+                // 切换远端屏幕后分辨率可能变化:必须重新计算缩放因子,否则鼠标坐标仍按旧分辨率换算会偏移
+                frameSizeChanged = prevWidth != image.getKey().getWidth() || prevHeight != image.getKey().getHeight();
                 prevWidth = image.getKey().getWidth();
                 prevHeight = image.getKey().getHeight();
             }
             frameWidth = prevWidth;
             frameHeight = prevHeight;
         }
-        if (remoteScreen.getFitToScreenActivated() && remoteScreen.getCanvas() == null) {
+        if (remoteScreen.getFitToScreenActivated() && (remoteScreen.getCanvas() == null || frameSizeChanged)) {
             Log.debug(format("ComputeScaleFactors for w: %s h: %s", frameWidth, frameHeight));
             // 内部会切到 EDT 且合并重复请求,避免在解压线程操作 Swing 组件
             remoteScreen.requestComputeScaleFactors(frameWidth, frameHeight, remoteScreen.getKeepAspectRatioActivated());
