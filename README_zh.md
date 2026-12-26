@@ -76,22 +76,20 @@ client-server-client中继模型，并增加了 P2P 直连支持。
 
 ### 远程连接
 
-<table>
-  <tr>
-    <td valign="top"><img src="z_screen.png" width="560" alt="screen"></td>
-    <td valign="top"><img src="z_monitor.png" width="300" alt="monitor"></td>
-  </tr>
-</table>
+<img src="z_screen.png" width="640" alt="screen">
 
 ### 设置菜单
 
 <table>
   <tr>
-    <td valign="top"><img src="z_screen_setting.png" width="240" alt="capture settings"></td>
-    <td valign="top"><img src="z_compress_setting.png" width="192" alt="compress settings"></td>
-    <td valign="top"><img src="z_clipboard.png" width="150" alt="options menu"></td>
+    <td valign="top"><img src="z_screen_setting.png" width="300" alt="capture settings"></td>
+    <td valign="top"><img src="z_compress_setting.png" width="240" alt="compress settings"></td>
   </tr>
 </table>
+
+### 选项菜单
+
+<img src="z_options.png" width="720" alt="options menu">
 
 ### 管理页面
 
