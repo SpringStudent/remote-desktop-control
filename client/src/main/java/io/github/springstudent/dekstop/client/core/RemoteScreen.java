@@ -5,6 +5,7 @@ import io.github.springstudent.dekstop.client.bean.Listeners;
 import io.github.springstudent.dekstop.client.bean.RepeatingReleasedEventsFixer;
 import io.github.springstudent.dekstop.client.bean.StatusBar;
 import io.github.springstudent.dekstop.client.monitor.Counter;
+import io.github.springstudent.dekstop.common.command.CmdKeyControl;
 import io.github.springstudent.dekstop.common.remote.RemoteScreenListener;
 import io.github.springstudent.dekstop.common.log.Log;
 import io.github.springstudent.dekstop.common.utils.EmptyUtils;
@@ -239,6 +240,14 @@ public class RemoteScreen extends JFrame {
         JMenuItem sessionConfigItem = new JMenuItem(RemoteClient.getRemoteClient().getController().createCaptureConfigurationAction());
         // 压缩设置
         JMenuItem compressionConfigItem = new JMenuItem(RemoteClient.getRemoteClient().getController().createCompressionConfigurationAction());
+        // 发送 SAS(Ctrl+Alt+Del)：被控机策略要求按 Ctrl+Alt+Del 才显示登录/密码界面时使用
+        JMenuItem sendSasItem = new JMenuItem(new AbstractAction("发送 Ctrl+Alt+Del（解锁）") {
+            @Override
+            public void actionPerformed(ActionEvent ev) {
+                fireOnKeyPressed(CmdKeyControl.SAS_KEY_CODE, ' ');
+                fireOnKeyReleased(CmdKeyControl.SAS_KEY_CODE, ' ');
+            }
+        });
 
         // 菜单分组: 适配屏幕/保持宽高比/全屏为同一组
         this.optionsMenu = new JMenu("选项");
@@ -261,6 +270,8 @@ public class RemoteScreen extends JFrame {
         optionsMenu.add(fitToScreenItem);
         optionsMenu.add(keepAspectRatioItem);
         optionsMenu.add(fullScreenItem);
+        optionsMenu.addSeparator();
+        optionsMenu.add(sendSasItem);
         optionsMenu.addSeparator();
         optionsMenu.add(sessionConfigItem);
         optionsMenu.add(compressionConfigItem);

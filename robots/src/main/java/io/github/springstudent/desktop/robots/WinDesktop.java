@@ -45,6 +45,11 @@ public interface WinDesktop extends Library {
         public void SimulateMouseEventJNA(int x, int y, int info, int rotations) {
 
         }
+
+        @Override
+        public int SendSASJNA() {
+            return 0;
+        }
     };
 
     boolean IsCurrentInputDesktopJNA();
@@ -58,6 +63,8 @@ public interface WinDesktop extends Library {
     void SimulateKeyEventJNA(int keyCode, int pressed);
 
     void SimulateMouseEventJNA(int x, int y, int info, int rotations);
+
+    int SendSASJNA();
 
     static WinDesktop loadWinDesktop() {
         if (RobotsServer.getOsId() == 'w') {

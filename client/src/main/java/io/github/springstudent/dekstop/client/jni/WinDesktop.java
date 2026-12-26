@@ -44,11 +44,22 @@ public interface WinDesktop extends Library {
         public void SimulateMouseEventJNA(int x, int y, int info, int rotations) {
 
         }
+
+        @Override
+        public boolean IsSessionLockedJNA() {
+            return false;
+        }
     };
 
     boolean IsCurrentInputDesktopJNA();
 
 //    boolean handleOpenInputDesktopJNA();
+
+    /**
+     * 查询 Windows 会话是否处于锁定状态（WTS_SESSIONSTATE_LOCK）。
+     * 锁屏壁纸/时钟(LockApp)停留在 Default 桌面时输入桌面仍是 Default，仅靠桌面名无法识别锁屏。
+     */
+    boolean IsSessionLockedJNA();
 
     int CaptureDesktopToBytesJNA(PointerByReference data, IntByReference size);
 
@@ -103,10 +114,13 @@ public interface WinDesktop extends Library {
     }
 
     static boolean isWindowsAndLockScreen() {
-        if (RemoteClient.getRemoteClient().getOsId() == 'w' && !WinDesktop.INSTANCE.IsCurrentInputDesktopJNA()) {
-            return true;
-        } else {
+        if (RemoteClient.getRemoteClient().getOsId() != 'w') {
             return false;
         }
+        // 会话锁定必须独立判断：Win10/11 锁屏画面(LockApp)在 Default 桌面，此阶段输入桌面
+        // 与普通用户进程相同，!IsCurrentInputDesktop 为 false，会导致锁屏键鼠仍走本地 Robot。
+        // 保留 !IsCurrentInputDesktop 用于覆盖 UAC 等未锁定但输入桌面切到 Winlogon 的场景。
+        return WinDesktop.INSTANCE.IsSessionLockedJNA()
+                || !WinDesktop.INSTANCE.IsCurrentInputDesktopJNA();
     }
 }

@@ -14,6 +14,7 @@ import io.github.springstudent.dekstop.common.remote.bean.RobotCaptureResponse;
 import io.github.springstudent.dekstop.common.remote.bean.RobotCaputureReq;
 import io.github.springstudent.dekstop.common.remote.bean.RobotKeyControl;
 import io.github.springstudent.dekstop.common.remote.bean.RobotMouseControl;
+import io.github.springstudent.dekstop.common.remote.bean.RobotSasControl;
 import io.github.springstudent.dekstop.common.utils.NettyUtils;
 import io.netty.bootstrap.Bootstrap;
 import io.netty.channel.Channel;
@@ -259,6 +260,18 @@ public class RemoteClient extends RemoteFrame {
             robotsClient.send(message);
         } catch (Exception e) {
             Log.error("Failed to send key control message: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 让本机 SYSTEM 辅助进程(RobotsServer)生成 SAS(Ctrl+Alt+Del)。
+     * SendInput 无法模拟 SAS，锁屏策略要求按 Ctrl+Alt+Del 时必须走 SendSAS。
+     */
+    public void sendSasControl() {
+        try {
+            robotsClient.send(new RobotSasControl());
+        } catch (Exception e) {
+            Log.error("Failed to send sas control message: " + e.getMessage());
         }
     }
 

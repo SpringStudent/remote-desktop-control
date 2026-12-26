@@ -202,3 +202,30 @@
 - [x] 「选项」菜单中「全屏 (F11)」移到「保持宽高比」下方，与「适配屏幕 / 保持宽高比」同组
 - [x] 按要求移除「解除锁屏」（Ctrl+Alt+Delete）菜单项及全部相关协议/被控端/Robots 代码
 - [x] 编译验证：`mvn -B -DskipTests package` 全部模块 BUILD SUCCESS
+
+## Windows 锁屏无法进入用户名密码界面 + Ctrl+Alt+Del 解锁（已完成 2026-12-26）
+
+- [x] 根因：Win10/11 锁屏幕布(LockApp)在 `Default` 桌面，仅靠 `!IsCurrentInputDesktop()` 判定为非锁屏，键鼠走本地 `java.awt.Robot` 被安全桌面/UIPI 丢弃，进不到 `Winlogon` 的密码界面
+- [x] `WinDesktop.cpp` 新增 `IsSessionLockedJNA`（`WTSQuerySessionInformation(WTSSessionInfoEx)` 的 `WTS_SESSIONSTATE_LOCK`），客户端 `isWindowsAndLockScreen()` 改为「会话锁定 || 输入桌面不是当前桌面」
+- [x] 锁屏期间截图与键鼠统一经 SYSTEM 的 RobotsServer；截图改为每连接单线程执行，桌面切换句柄按线程复用并关闭旧句柄
+- [x] `SimulateKeyEvent/SimulateMouseEvent` 增加输入桌面重检 + `SendInput` 失败 30ms 重试（最多 3 次），覆盖 Win11 锁屏 Default↔Winlogon 瞬态切换
+- [x] 新增 SAS(Ctrl+Alt+Del)：控制端菜单「选项 → 发送 Ctrl+Alt+Del（解锁）」→ 伪键码 `CmdKeyControl.SAS_KEY_CODE` → 被控端发 `RobotSasControl` 给 RobotsServer → SYSTEM 辅助进程调用 `SendSAS(FALSE)`（`sas.dll` + 启用 SeTcbPrivilege）
+- [x] SAS 策略：`SoftwareSASGeneration` 缺失时临时写 1 并在调用后恢复；值为 1/3 直接调用；显式为 0/2 返回 -1 并记录警告（README FAQ 已说明改为 1 或 3 的方法）
+- [x] 锁屏分支补上滚轮事件 `info |= 0x40`
+- [x] 服务启动时序：LCS 先上报 SERVICE_RUNNING，后台线程等 explorer/winlogon 并重试启动 helper；JES 后台循环重试 `WTSQueryUserToken`+启动客户端；修复 `GetWinLogonPid` 未调用 `Process32FirstW`、`GetExplorerSessionId` 失败返回 0 的问题
+- [x] 重新编译 LC/WinDesktop.dll、LCS/Release、JES/Release，更新 client/robots 资源 DLL 并 `mvn -DskipTests package`
+- [x] 验证：`WinDesktop.dll` 导出 `IsSessionLockedJNA/SendSASJNA`，未锁屏时 `IsSessionLockedJNA=false`、`IsCurrentInputDesktopJNA=true`；jar 内 DLL 哈希一致；Maven package BUILD SUCCESS
+
+### Review
+
+- 锁屏阶段现在始终走 SYSTEM helper：幕布在 Default 时 helper 线程本就在 Default 可直接 SendInput；掀幕后自动 `OpenInputDesktop` 切到 Winlogon，避免用户态输入被安全桌面拦截。
+- `SendSASJNA` 不再返回 void：1 已调用，0 无 sas.dll，-1 策略显式禁止服务 SAS，-2 无法读写策略注册表；Java 侧记录结果便于排查。
+- 未在真实锁屏 + 强制 CAD 机器上实测（会锁死当前开发机）；需替换新 exe/jar 并以管理员重启服务后实机验证一次锁屏输入、USB 键盘密码输入及菜单发送 Ctrl+Alt+Del。
+
+### 修正（2026-12-26 复测问题）
+
+- 回退：截图改回每个请求新建线程（持久截图线程在锁屏 Default→Winlogon 切换后抓不到输入页），并恢复 `handleOpenInputDesktop/IsCurrentInputDesktop` 原实现
+- 根因：旧 RobotsServer javaw 进程在服务重启后残留并占用 11889；Win11 25H2 无 wmic，旧 Start.bat 清理失败；新 helper 绑定失败退出，客户端连到旧 helper，发送 RobotSasControl 触发 ClassNotFoundException 断开连接，截图回退到本地 Robot 导致密码页黑屏
+- 修复清理：Start.bat 改用 PowerShell 按命令行结束旧 RobotsServer.jar/RemoteClient.jar；LCS 启动时同理清理旧 helper 及占用 robotPort 的 javaw；RobotsServerStart.bat 改用 -D 在 -jar 前并写 RobotsServer.log
+- SAS 改由注册服务 RemoteClientService 通过命名管道 `\\.\pipe\RemoteRobotServerSas` 生成（服务上下文 + 模拟目标会话 token），失败再回退辅助进程本地调用；策略缺失/0/2 时临时设为 1/3，调用后恢复
+- 已重新编译 exe/dll/jar 并覆盖到 D:\windows-lock-helper，需管理员重新执行 Start.bat 验证

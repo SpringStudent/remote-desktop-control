@@ -299,6 +299,8 @@ public class RemoteControlled extends RemoteControll implements CompressorEngine
                 if (message.isButton1()) info |= 0x2;
                 if (message.isButton2()) info |= 0x20;  // 中键释放
                 if (message.isButton3()) info |= 0x8;   // 右键释放
+            } else if (message.isWheel()) {
+                info |= 0x40;
             }
             RemoteClient.getRemoteClient().sendMouseControl(new RobotMouseControl(message.getX(), message.getY(), info, message.getRotations()));
         } else {
@@ -336,6 +338,18 @@ public class RemoteControlled extends RemoteControll implements CompressorEngine
     @Override
     public void handleMessage(CmdKeyControl message) {
         if (!inputEnabled) {
+            return;
+        }
+        // 控制端“发送 Ctrl+Alt+Del”菜单项走伪按键码，由 SYSTEM 辅助进程调用 SendSAS，
+        // 不能作为普通按键模拟（SendInput 无法生成 SAS）。
+        if (message.getKeyCode() == CmdKeyControl.SAS_KEY_CODE) {
+            if (message.isPressed()) {
+                inputExecutor.execute(() -> {
+                    if (inputEnabled) {
+                        RemoteClient.getRemoteClient().sendSasControl();
+                    }
+                });
+            }
             return;
         }
         inputExecutor.execute(() -> {

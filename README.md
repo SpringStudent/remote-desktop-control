@@ -190,4 +190,12 @@ The stability has been verified in production environments and is ready for reli
 [windows-lock-helper](https://github.com/SpringStudent/windows-lock-helper) and the
 **Robots** module as a workaround. The Robots service is only needed on Windows and only
 for lock screen scenarios.
+
+If the controlled machine requires `Ctrl+Alt+Del` before showing the username/password
+screen, use **Options → Send Ctrl+Alt+Del (Unlock)** on the controller. The SYSTEM helper
+on the controlled side calls Windows `SendSAS` (`SendInput` cannot synthesize a SAS).
+If the policy is not configured, the helper temporarily enables service SAS generation
+and restores it afterwards; if it is explicitly disabled (`SoftwareSASGeneration` is
+`0`/`2`), set it to `1` (services) or `3` (services + Ease of Access apps) at
+`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\SoftwareSASGeneration`.
 </details>

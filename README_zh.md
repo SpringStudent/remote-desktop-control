@@ -187,4 +187,11 @@ java -DconfigFile=/path/to/config.properties -jar client/target/RemoteClient.jar
 [windows-lock-helper](https://github.com/SpringStudent/windows-lock-helper)
 和本项目的 **Robots** 模块可解决该问题。Robots 服务仅在 Windows 锁屏时需要启动，
 非 Windows 系统无需启动。
+
+如果被控机策略要求先按 `Ctrl+Alt+Del` 才显示用户名/密码界面，可在控制端菜单
+**选项 → 发送 Ctrl+Alt+Del（解锁）** 触发。该操作由被控机 SYSTEM 辅助进程调用
+Windows `SendSAS` 完成（`SendInput` 无法模拟 SAS）。若策略未配置，辅助进程会临时允许
+服务生成 SAS 并在调用后恢复；若被显式设置为禁止（`SoftwareSASGeneration` 为 `0`/`2`），
+需要改为 `1`（仅服务）或 `3`（服务 + 轻松访问应用）：
+`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\SoftwareSASGeneration`。
 </details>

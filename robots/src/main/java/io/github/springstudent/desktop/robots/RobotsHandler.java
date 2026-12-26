@@ -21,6 +21,13 @@ public class RobotsHandler {
         WinDesktop.INSTANCE.SimulateKeyEventJNA(message.getKeyCode(), message.getPressed());
     }
 
+    /**
+     * @return 1 已调用 SendSAS; 0 无 sas.dll; -1 策略明确禁止服务生成 SAS; -2 无法读写策略注册表
+     */
+    public int sendSas() {
+        return WinDesktop.INSTANCE.SendSASJNA();
+    }
+
     public byte[] captureScreen() throws Exception {
         PointerByReference ptrRef = new PointerByReference();
         IntByReference sizeRef = new IntByReference();

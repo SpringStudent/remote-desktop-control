@@ -5,6 +5,7 @@ import io.github.springstudent.dekstop.common.remote.bean.RobotCaptureResponse;
 import io.github.springstudent.dekstop.common.remote.bean.RobotCaputureReq;
 import io.github.springstudent.dekstop.common.remote.bean.RobotKeyControl;
 import io.github.springstudent.dekstop.common.remote.bean.RobotMouseControl;
+import io.github.springstudent.dekstop.common.remote.bean.RobotSasControl;
 
 import java.io.*;
 import java.net.ServerSocket;
@@ -68,10 +69,21 @@ public class RobotsServer {
                         remoteRobots.handleMouseControl((RobotMouseControl) obj);
                     } else if (obj instanceof RobotKeyControl) {
                         remoteRobots.handleKeyControl((RobotKeyControl) obj);
+                    } else if (obj instanceof RobotSasControl) {
+                        int result = remoteRobots.sendSas();
+                        if (result == 1) {
+                            Log.info("SendSAS invoked");
+                        } else {
+                            Log.warn("SendSAS failed, code=" + result);
+                        }
                     } else if (obj instanceof RobotCaputureReq) {
+                        // 每次截图使用新线程：新线程尚未在旧桌面留下 GDI/消息资源，切到 Winlogon 安全桌面最稳
                         new Thread(() -> {
                             try {
                                 byte[] screenBytes = remoteRobots.captureScreen();
+                                if (screenBytes == null) {
+                                    Log.warn("captureScreen returned null");
+                                }
                                 RobotCaptureResponse response = new RobotCaptureResponse(screenBytes, ((RobotCaputureReq) obj).getId());
                                 synchronized (out) {
                                     out.writeObject(response);

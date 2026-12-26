@@ -17,6 +17,12 @@ public class CmdKeyControl extends Cmd {
 
     private static final int RELEASED = 1 << 1;
 
+    /**
+     * 控制端菜单发送 SAS(Ctrl+Alt+Del) 使用的专用伪按键码，不会与 AWT KeyEvent 键码冲突。
+     * 被控端收到后转交给本机 SYSTEM 辅助进程调用 SendSAS，而不是模拟普通键盘输入。
+     */
+    public static final int SAS_KEY_CODE = 0x7FFF5A53;
+
     private final int info;
 
     private final int keyCode;
