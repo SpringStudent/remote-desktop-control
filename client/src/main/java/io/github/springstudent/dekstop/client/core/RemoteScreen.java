@@ -97,6 +97,10 @@ public class RemoteScreen extends JFrame {
 
     private JMenu selectScreenMenu;
 
+    private JMenuItem sendSasItem;
+
+    private JMenuItem sendWinEItem;
+
     private JMenuBar menuBar;
 
     private JCheckBoxMenuItem fullScreenItem;
@@ -240,14 +244,25 @@ public class RemoteScreen extends JFrame {
         JMenuItem sessionConfigItem = new JMenuItem(RemoteClient.getRemoteClient().getController().createCaptureConfigurationAction());
         // 压缩设置
         JMenuItem compressionConfigItem = new JMenuItem(RemoteClient.getRemoteClient().getController().createCompressionConfigurationAction());
+        // Win+E：被控端非锁屏时由 Robot 模拟组合键打开资源管理器
+        this.sendWinEItem = new JMenuItem(new AbstractAction("Win+E") {
+            @Override
+            public void actionPerformed(ActionEvent ev) {
+                fireOnKeyPressed(CmdKeyControl.WIN_E_KEY_CODE, ' ');
+                fireOnKeyReleased(CmdKeyControl.WIN_E_KEY_CODE, ' ');
+            }
+        });
         // 发送 SAS(Ctrl+Alt+Del)：被控机策略要求按 Ctrl+Alt+Del 才显示登录/密码界面时使用
-        JMenuItem sendSasItem = new JMenuItem(new AbstractAction("Ctrl+Alt+Delete") {
+        this.sendSasItem = new JMenuItem(new AbstractAction("Ctrl+Alt+Delete") {
             @Override
             public void actionPerformed(ActionEvent ev) {
                 fireOnKeyPressed(CmdKeyControl.SAS_KEY_CODE, ' ');
                 fireOnKeyReleased(CmdKeyControl.SAS_KEY_CODE, ' ');
             }
         });
+        // 被控端系统类型未知或非 Windows 时禁用快捷指令，建立会话后在 launch 中按被控端系统启用
+        sendWinEItem.setEnabled(false);
+        sendSasItem.setEnabled(false);
 
         // 菜单分组: 适配屏幕/保持宽高比/全屏为同一组
         this.optionsMenu = new JMenu("选项");
@@ -271,10 +286,12 @@ public class RemoteScreen extends JFrame {
         optionsMenu.add(keepAspectRatioItem);
         optionsMenu.add(fullScreenItem);
         optionsMenu.addSeparator();
-        optionsMenu.add(sendSasItem);
-        optionsMenu.addSeparator();
         optionsMenu.add(sessionConfigItem);
         optionsMenu.add(compressionConfigItem);
+        optionsMenu.addSeparator();
+        // 快捷指令统一放在选项菜单最下方
+        optionsMenu.add(sendWinEItem);
+        optionsMenu.add(sendSasItem);
         menuBar.add(optionsMenu);
         //发送win键
         this.windowsKeyToggleButton = createToggleButton(createSendWindowsKeyAction());
@@ -303,6 +320,22 @@ public class RemoteScreen extends JFrame {
 
     private JMenu createScreenSelectionMenu(int screenNum) {
         this.selectScreenMenu = new JMenu("屏幕切换");
+        // 独立菜单关闭后同样把焦点还给远程画面
+        selectScreenMenu.addMenuListener(new MenuListener() {
+            @Override
+            public void menuSelected(MenuEvent e) {
+            }
+
+            @Override
+            public void menuDeselected(MenuEvent e) {
+                requestCaptureFocus();
+            }
+
+            @Override
+            public void menuCanceled(MenuEvent e) {
+                requestCaptureFocus();
+            }
+        });
         ButtonGroup screenGroup = new ButtonGroup();
         for (int i = 0; i < screenNum; i++) {
             JRadioButtonMenuItem screenItem = new JRadioButtonMenuItem("屏幕 " + (i + 1));
@@ -640,20 +673,26 @@ public class RemoteScreen extends JFrame {
         return screenPannel;
     }
 
-    public void launch(final int screenNum) {
+    public void launch(final int screenNum, final boolean controlledWindows) {
         if (!SwingUtilities.isEventDispatchThread()) {
-            SwingUtilities.invokeLater(() -> launch(screenNum));
+            SwingUtilities.invokeLater(() -> launch(screenNum, controlledWindows));
             return;
         }
         if (sessionTimer != null) {
             sessionTimer.stop();
             sessionTimer = null;
         }
-        if (selectScreenMenu != null) {
-            optionsMenu.remove(selectScreenMenu);
+        // 快捷指令仅支持 Windows 被控端
+        sendWinEItem.setEnabled(controlledWindows);
+        sendSasItem.setEnabled(controlledWindows);
+        // 屏幕切换与适配屏幕/保持宽高比/全屏同组，放在该组最后
+        if (selectScreenMenu != null && selectScreenMenu.getParent() != null) {
+            selectScreenMenu.getParent().remove(selectScreenMenu);
         }
         if (screenNum > 0) {
-            this.optionsMenu.add(createScreenSelectionMenu(screenNum));
+            selectScreenMenu = createScreenSelectionMenu(screenNum);
+            int insertIndex = optionsMenu.getPopupMenu().getComponentIndex(fullScreenItem) + 1;
+            optionsMenu.insert(selectScreenMenu, insertIndex);
         }
         long sessionStartTime = Instant.now().getEpochSecond();
         sessionTimer = new Timer(1000, e -> {

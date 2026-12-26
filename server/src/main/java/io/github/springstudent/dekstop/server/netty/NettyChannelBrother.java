@@ -7,6 +7,8 @@ import io.github.springstudent.dekstop.common.command.CmdResCapture;
 import io.github.springstudent.dekstop.common.utils.NettyUtils;
 import io.netty.channel.Channel;
 
+import java.util.Map;
+
 /**
  * @author ZhouNing
  * @date 2024/12/10 14:15
@@ -37,7 +39,11 @@ public class NettyChannelBrother {
         NettyUtils.updateControllFlag(controller, Constants.CONTROLLER);
         NettyUtils.updateControllDeviceCode(controlled, NettyUtils.getDeviceCode(controller));
         NettyUtils.updateControllFlag(controlled, Constants.CONTROLLED);
-        controller.writeAndFlush(new CmdResCapture(CmdResCapture.START, MapUtil.getInt(NettyUtils.getCliInfo(controlled), "screenNum", 0)));
+        Map<String, Object> cliInfo = NettyUtils.getCliInfo(controlled);
+        int screenNum = cliInfo == null ? 0 : MapUtil.getInt(cliInfo, "screenNum", 0);
+        String osName = cliInfo == null ? "" : MapUtil.getStr(cliInfo, "osName", "");
+        boolean controlledWindows = osName != null && osName.toLowerCase(java.util.Locale.ROOT).contains("win");
+        controller.writeAndFlush(new CmdResCapture(CmdResCapture.START, screenNum, controlledWindows));
         controlled.writeAndFlush(new CmdResCapture(CmdResCapture.START_));
     }
 

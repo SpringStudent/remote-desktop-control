@@ -1,5 +1,14 @@
 # 修复记录
 
+## 快捷指令：Win+E / Win+L 与菜单调整（已完成 2026-12-26）
+
+- [x] `CmdKeyControl` 新增 `WIN_E_KEY_CODE` 伪按键码，控制端菜单发送伪码，不走普通键盘协议
+- [x] `RemoteControlled` 在非锁屏场景用 Robot 模拟 Win+E（打开资源管理器）；锁屏时记录警告并忽略；在 `inputExecutor` 串行执行并保证释放 Win 键
+- [x] `RemoteScreen` 选项菜单中快捷指令一组放在菜单最下方，顺序为「Win+E」「Ctrl+Alt+Delete」，去掉中文释义；移除 Win+L
+- [x] 「屏幕切换」与「适配屏幕 / 保持宽高比 / 全屏」同组放在该组最后，启动会话时动态插入/移除
+- [x] 快捷指令按被控端系统启用/禁用：`CmdResCapture` 增加 `controlledWindows` 字段，服务端绑定控制关系时由被控端注册的 `osName` 判定并随 START 下发，非 Windows 时菜单项禁用
+- [x] 验证：`mvn -B -q -DskipTests compile` 全部模块通过
+
 ## README 截图更新（已完成 2026-12-26）
 
 - [x] 更新 `z_launcher.png`（带设备下拉与「历史」按钮）

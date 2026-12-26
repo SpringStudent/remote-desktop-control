@@ -23,6 +23,11 @@ public class CmdKeyControl extends Cmd {
      */
     public static final int SAS_KEY_CODE = 0x7FFF5A53;
 
+    /**
+     * 控制端菜单发送 Win+E（打开资源管理器）使用的专用伪按键码，仅在被控端非锁屏时由 Robot 模拟。
+     */
+    public static final int WIN_E_KEY_CODE = 0x7FFF5745;
+
     private final int info;
 
     private final int keyCode;

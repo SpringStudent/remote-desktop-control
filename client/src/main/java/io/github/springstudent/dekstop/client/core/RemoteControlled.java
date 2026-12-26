@@ -352,6 +352,13 @@ public class RemoteControlled extends RemoteControll implements CompressorEngine
             }
             return;
         }
+        // 控制端菜单发送的 Win+E 伪按键码：仅非锁屏场景下用 Robot 模拟组合键。
+        if (message.getKeyCode() == CmdKeyControl.WIN_E_KEY_CODE) {
+            if (message.isPressed()) {
+                inputExecutor.execute(() -> sendWinCombo(VK_E, "Win+E"));
+            }
+            return;
+        }
         inputExecutor.execute(() -> {
             if (!inputEnabled) {
                 return;
@@ -372,6 +379,35 @@ public class RemoteControlled extends RemoteControll implements CompressorEngine
         });
     }
 
+
+    /**
+     * 模拟 Win+指定键 组合键。仅用于控制端菜单快捷指令，锁屏场景下直接忽略。
+     */
+    private void sendWinCombo(int keyCode, String name) {
+        if (!inputEnabled) {
+            return;
+        }
+        if (WinDesktop.isWindowsAndLockScreen()) {
+            Log.warn(name + " 仅在非锁屏场景下支持");
+            return;
+        }
+        try {
+            robot.keyPress(VK_WINDOWS);
+            robot.delay(20);
+            robot.keyPress(keyCode);
+            robot.delay(20);
+            robot.keyRelease(keyCode);
+            robot.delay(20);
+            robot.keyRelease(VK_WINDOWS);
+        } catch (Exception ex) {
+            Log.error("模拟 " + name + " 失败", ex);
+            try {
+                robot.keyRelease(keyCode);
+                robot.keyRelease(VK_WINDOWS);
+            } catch (Exception ignored) {
+            }
+        }
+    }
 
     private void pressKey(CmdKeyControl message) {
         int keyCode = escapeByOsId(message.getKeyCode());

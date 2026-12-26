@@ -182,7 +182,7 @@ public class RemoteController extends RemoteControll implements DeCompressorEngi
             if (cmdResCapture.getCode() == CmdResCapture.START) {
                 // 只有真正控制建立成功才记入连接历史(连同校验通过的密码一起缓存)
                 RemoteClient.getRemoteClient().onRemoteConnected(deviceCode, sessionPassword);
-                RemoteClient.getRemoteClient().getRemoteScreen().launch(cmdResCapture.getScreenNum());
+                RemoteClient.getRemoteClient().getRemoteScreen().launch(cmdResCapture.getScreenNum(), cmdResCapture.isControlledWindows());
                 // start/stop 含等待型操作(await 2 秒/P2P close sync),移出事件循环执行
                 startAsync();
                 // 会话建立后把控制端当前配置同步给被控端:

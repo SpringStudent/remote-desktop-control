@@ -30,6 +30,11 @@ public class CmdResCapture extends Cmd {
 
     private int screenNum = 1;
 
+    /**
+     * 被控端是否为 Windows 系统，控制端据此决定 Ctrl+Alt+Delete / Win+E / Win+L 快捷指令是否可用。
+     */
+    private boolean controlledWindows;
+
     public CmdResCapture(byte code) {
         this.code = code;
     }
@@ -37,6 +42,12 @@ public class CmdResCapture extends Cmd {
     public CmdResCapture(byte code, int screenNum) {
         this.code = code;
         this.screenNum = screenNum;
+    }
+
+    public CmdResCapture(byte code, int screenNum, boolean controlledWindows) {
+        this.code = code;
+        this.screenNum = screenNum;
+        this.controlledWindows = controlledWindows;
     }
 
     public byte getCode() {
@@ -47,6 +58,10 @@ public class CmdResCapture extends Cmd {
         return screenNum;
     }
 
+    public boolean isControlledWindows() {
+        return controlledWindows;
+    }
+
     @Override
     public CmdType getType() {
         return CmdType.ResCapture;
@@ -54,21 +69,22 @@ public class CmdResCapture extends Cmd {
 
     @Override
     public int getWireSize() {
-        return 1 + 4;
+        return 1 + 4 + 1;
     }
 
     @Override
     public String toString() {
-        return String.format("CmdReqCapture={code:%d,screenNum:%d}", code,screenNum);
+        return String.format("CmdResCapture={code:%d,screenNum:%d,controlledWindows:%s}", code, screenNum, controlledWindows);
     }
 
     @Override
     public void encode(ByteBuf out) throws IOException {
         out.writeByte(code);
         out.writeInt(screenNum);
+        out.writeBoolean(controlledWindows);
     }
 
     public static CmdResCapture decode(ByteBuf in) {
-        return new CmdResCapture(in.readByte(), in.readInt());
+        return new CmdResCapture(in.readByte(), in.readInt(), in.readBoolean());
     }
 }
