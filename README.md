@@ -68,15 +68,31 @@ Re-architected into a client-server-client relay model with P2P direct connectio
 
 ### Launcher
 
-![launcher](z_launcher.png)
+<table>
+  <tr>
+    <td valign="top"><img src="z_launcher.png" width="440" alt="launcher"></td>
+    <td valign="top"><img src="z_history.png" width="340" alt="connection history"></td>
+  </tr>
+</table>
 
 ### Remote Session
 
-![screen](z_screen.png)  ![monitor](z_monitor.png)
+<table>
+  <tr>
+    <td valign="top"><img src="z_screen.png" width="560" alt="screen"></td>
+    <td valign="top"><img src="z_monitor.png" width="300" alt="monitor"></td>
+  </tr>
+</table>
 
 ### Settings
 
-![capture settings](z_screen_setting.png)  ![compress settings](z_compress_setting.png)  ![clipboard](z_clipboard.png)
+<table>
+  <tr>
+    <td valign="top"><img src="z_screen_setting.png" width="240" alt="capture settings"></td>
+    <td valign="top"><img src="z_compress_setting.png" width="192" alt="compress settings"></td>
+    <td valign="top"><img src="z_clipboard.png" width="150" alt="options menu"></td>
+  </tr>
+</table>
 
 ### Web Dashboard
 

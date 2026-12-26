@@ -1,5 +1,11 @@
 # 修复记录
 
+## README 截图更新（已完成 2026-12-26）
+
+- [x] 更新 `z_launcher.png`（带设备下拉与「历史」按钮）和 `z_clipboard.png`（新版选项菜单，含 `Ctrl+Alt+Delete`）
+- [x] 新增 `z_history.png` 连接历史弹窗截图
+- [x] README.md / README_zh.md 截图区改为表格顶部对齐布局，并统一限定展示宽度
+
 ## Web 控制台样式简化（已完成 2026-12-26）
 
 - [x] `server/src/main/resources/static/index.html` 重写为与 RemoteClient 一致的朴素桌面风格：纯色浅灰背景、细边框面板/卡片、经典按钮与输入框，移除渐变、光晕、网格背景、动画与装饰性 SVG 图标
