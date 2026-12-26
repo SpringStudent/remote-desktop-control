@@ -80,7 +80,7 @@ Re-architected into a client-server-client relay model with P2P direct connectio
 
 ### Web Dashboard
 
-![dashboard](z_dashboard.png)
+<img src="z_dashboard.png" width="720" alt="dashboard">
 
 ## Web Dashboard
 
@@ -192,7 +192,7 @@ The stability has been verified in production environments and is ready for reli
 for lock screen scenarios.
 
 If the controlled machine requires `Ctrl+Alt+Del` before showing the username/password
-screen, use **Options → Send Ctrl+Alt+Del (Unlock)** on the controller. The SYSTEM helper
+screen, use **Options → Ctrl+Alt+Delete** on the controller. The SYSTEM helper
 on the controlled side calls Windows `SendSAS` (`SendInput` cannot synthesize a SAS).
 If the policy is not configured, the helper temporarily enables service SAS generation
 and restores it afterwards; if it is explicitly disabled (`SoftwareSASGeneration` is

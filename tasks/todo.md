@@ -1,5 +1,12 @@
 # 修复记录
 
+## Web 控制台样式简化（已完成 2026-12-26）
+
+- [x] `server/src/main/resources/static/index.html` 重写为与 RemoteClient 一致的朴素桌面风格：纯色浅灰背景、细边框面板/卡片、经典按钮与输入框，移除渐变、光晕、网格背景、动画与装饰性 SVG 图标
+- [x] 保留全部功能（在线设备、控制关系、实时速率、控制时长、搜索筛选、自动刷新、断开、复制设备码、深浅主题），默认浅色主题，深色主题同样使用朴素扁平配色
+- [x] 重新生成 `z_dashboard.png`（1100×1020），README / README_zh 使用 `<img width="720">` 限制展示宽度
+- [x] 验证：`node --check` 页面脚本语法通过；Chrome 无头截图确认布局与样式正常；`mvn -q -DskipTests package` 通过
+
 ## 控制端切换不同分辨率显示器后鼠标坐标偏移（分析并修复）
 
 - [x] 根因一：`RemoteController.onDeCompressed` 仅在 `canvas == null` 时计算一次缩放因子，控制端勾选「适配屏幕」（或全屏自动开启适配）后，`canvas` 已有值；通过「屏幕切换」切到不同分辨率的远端显示器时 `xFactor/yFactor` 仍沿用旧屏幕分辨率，导致鼠标坐标按错误比例映射

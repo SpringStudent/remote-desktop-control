@@ -241,7 +241,7 @@ public class RemoteScreen extends JFrame {
         // 压缩设置
         JMenuItem compressionConfigItem = new JMenuItem(RemoteClient.getRemoteClient().getController().createCompressionConfigurationAction());
         // 发送 SAS(Ctrl+Alt+Del)：被控机策略要求按 Ctrl+Alt+Del 才显示登录/密码界面时使用
-        JMenuItem sendSasItem = new JMenuItem(new AbstractAction("发送 Ctrl+Alt+Del（解锁）") {
+        JMenuItem sendSasItem = new JMenuItem(new AbstractAction("Ctrl+Alt+Delete") {
             @Override
             public void actionPerformed(ActionEvent ev) {
                 fireOnKeyPressed(CmdKeyControl.SAS_KEY_CODE, ' ');
